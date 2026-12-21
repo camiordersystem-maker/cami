@@ -17,6 +17,7 @@ const orderItemSchema = z.object({
 });
 
 const createOrderSchema = z.object({
+  requestId: z.string().uuid().optional(),
   shippingAddressId: z.string(),
   items: z.array(orderItemSchema).min(1),
   memo: z.string().max(500).optional(),
@@ -61,7 +62,26 @@ export async function POST(req: NextRequest) {
   const memberId = session.user.id;
   const { shippingAddressId, items, memo } = parsed.data;
 
+  if (new Set(items.map(i => i.productId)).size !== items.length) return validationError("同じ商品の箱数をまとめてください");
+  const key = parsed.data.requestId;
+  const digest = key && await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([memberId, key])));
+  const operationId = digest ? "op-" + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("") : undefined;
+  const signature = (rows: { productId: string; boxes: number }[]) =>
+    JSON.stringify(rows.map(i => [i.productId, i.boxes]).sort());
+  async function replay(tx: typeof db) {
+    if (!operationId) return;
+    const [prior] = await tx.select().from(schema.orders)
+      .where(and(eq(schema.orders.memberId, memberId), eq(schema.orders.id, operationId)));
+    if (!prior) return;
+    const lines = await tx.select().from(schema.orderItems).where(eq(schema.orderItems.orderId, prior.id));
+    if (shippingAddressId !== prior.shippingAddressId || (memo ?? null) !== prior.memo || signature(lines) !== signature(items))
+      throw new Error("KEY_CONFLICT");
+    return { id: prior.id, orderNo: prior.orderNo, isDuplicate: true as const };
+  }
+
   try {
+    const previous = await replay(db);
+    if (previous) return ok({ orderId: previous.id, orderNo: previous.orderNo }, "受付済みの注文です");
     const [member] = await db
       .select({ id: schema.members.id, email: schema.members.email, companyName: schema.members.companyName, contactName: schema.members.contactName, phone: schema.members.phone, address: schema.members.address, rankId: schema.members.rankId })
       .from(schema.members)
@@ -121,11 +141,7 @@ export async function POST(req: NextRequest) {
         return notFound(`商品が見つかりません: ${item.productId}`);
       }
 
-      const [inv] = await db.select().from(schema.inventory).where(eq(schema.inventory.productId, item.productId));
-      if (!inv || inv.availableBoxes < item.boxes) {
-        return conflict(`在庫が不足しています: ${product.name}`);
-      }
-
+      // Stock is checked atomically after acquiring the member lock and replaying retries.
       const unitPricePerBox = Math.round(product.retailPrice * product.bottlesPerBox * rate);
       const itemSubtotal = unitPricePerBox * item.boxes;
       subtotal += itemSubtotal;
@@ -175,37 +191,46 @@ export async function POST(req: NextRequest) {
       .join(",");
 
     const order = await run(async (tx) => {
-      const duplicateWindowStart = new Date(Date.now() - 10_000);
-      const recentOrders = await tx
-        .select({ id: schema.orders.id, orderNo: schema.orders.orderNo })
-        .from(schema.orders)
-        .where(
-          and(
-            eq(schema.orders.memberId, memberId),
-            eq(schema.orders.shippingAddressId, shippingAddressId),
-            eq(schema.orders.total, total),
-            gte(schema.orders.createdAt, duplicateWindowStart)
+      const previous = await replay(tx);
+      if (previous) return previous;
+      const [activeAddress] = await tx.select({ id: schema.shippingAddresses.id }).from(schema.shippingAddresses)
+        .where(and(eq(schema.shippingAddresses.id, shippingAddressId), eq(schema.shippingAddresses.memberId, memberId),
+          isNull(schema.shippingAddresses.deletedAt)));
+      if (!activeAddress) throw new Error("STALE_ADDRESS");
+      // Old clients without an operation ID retain the short-window guard.
+      if (!operationId) {
+        const duplicateWindowStart = new Date(Date.now() - 10_000);
+        const recentOrders = await tx
+          .select({ id: schema.orders.id, orderNo: schema.orders.orderNo })
+          .from(schema.orders)
+          .where(
+            and(
+              eq(schema.orders.memberId, memberId),
+              eq(schema.orders.shippingAddressId, shippingAddressId),
+              eq(schema.orders.total, total),
+              gte(schema.orders.createdAt, duplicateWindowStart)
+            )
           )
-        )
-        .orderBy(desc(schema.orders.createdAt));
+          .orderBy(desc(schema.orders.createdAt));
 
-      for (const candidate of recentOrders) {
-        const candidateItems = await tx
-          .select({ productId: schema.orderItems.productId, boxes: schema.orderItems.boxes })
-          .from(schema.orderItems)
-          .where(eq(schema.orderItems.orderId, candidate.id));
-        const candidateSignature = candidateItems
-          .sort((a: { productId: string; boxes: number }, b: { productId: string; boxes: number }) => a.productId.localeCompare(b.productId))
-          .map((i: { productId: string; boxes: number }) => `${i.productId}:${i.boxes}`)
-          .join(",");
-        if (candidateSignature === itemSignature) {
-          return { ...candidate, isDuplicate: true as const };
+        for (const candidate of recentOrders) {
+          const candidateItems = await tx
+            .select({ productId: schema.orderItems.productId, boxes: schema.orderItems.boxes })
+            .from(schema.orderItems)
+            .where(eq(schema.orderItems.orderId, candidate.id));
+          const candidateSignature = candidateItems
+            .sort((a: { productId: string; boxes: number }, b: { productId: string; boxes: number }) => a.productId.localeCompare(b.productId))
+            .map((i: { productId: string; boxes: number }) => `${i.productId}:${i.boxes}`)
+            .join(",");
+          if (candidateSignature === itemSignature) {
+            return { ...candidate, isDuplicate: true as const };
+          }
         }
       }
-
       const [created] = await tx
         .insert(schema.orders)
         .values({
+          id: operationId,
           orderNo,
           memberId,
           shippingAddressId,
@@ -224,7 +249,7 @@ export async function POST(req: NextRequest) {
         orderItemValues.map((item) => ({ ...item, orderId: created.id }))
       );
 
-      for (const item of items) {
+      for (const item of [...items].sort((a, b) => a.productId.localeCompare(b.productId))) {
         const stock = await changeInventory(tx, item.productId, -item.boxes, memberId);
 
         await tx.insert(schema.inventoryMovements).values({
@@ -286,10 +311,12 @@ export async function POST(req: NextRequest) {
 
     return ok({ orderId: order.id, orderNo: order.orderNo }, "注文を作成しました", { status: 201 });
   } catch (e) {
-    console.error("create order error:", e);
+    if (e instanceof Error && e.message === "KEY_CONFLICT") return conflict("受付済みの注文と内容が異なります。履歴をご確認ください。");
+    if (e instanceof Error && e.message === "STALE_ADDRESS") return conflict("配送先が変更されました。選び直してください。");
     if (e instanceof Error && (e.message === "INSUFFICIENT_STOCK" || e.message === "INVENTORY_CONFLICT")) {
       return conflict("在庫が不足しました。注文は作成されていません。");
     }
-    return internalError("注文の作成に失敗しました。再度お試しください。");
+    console.error("create order error", e instanceof Error ? e.name : "unknown");
+    return internalError("受付結果を確認できません。再注文せず履歴をご確認ください。");
   }
 }

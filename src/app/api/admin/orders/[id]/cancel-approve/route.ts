@@ -6,7 +6,7 @@ import { and, eq } from "drizzle-orm";
 import { changeInventory } from "@/lib/inventory";
 import { requireEditor } from "@/lib/admin-auth";
 import { conflict, internalError, notFound, ok } from "@/lib/api-response";
-import { isPostgresRuntime } from "@/lib/env";
+import { withMemberLock, assertCancellable, billedMessage } from "@/lib/orders/serialize";
 
 export async function POST(
   _req: NextRequest,
@@ -30,11 +30,8 @@ export async function POST(
   }
 
   try {
-    const run = isPostgresRuntime()
-      ? <T>(fn: (tx: typeof db) => Promise<T>) => db.transaction(fn)
-      : <T>(fn: (tx: typeof db) => Promise<T>) => fn(db);
-
-    await run(async (tx) => {
+    await withMemberLock(order.memberId, async (tx) => {
+      await assertCancellable(tx, order.id);
       const items = await tx
         .select({ productId: schema.orderItems.productId, boxes: schema.orderItems.boxes })
         .from(schema.orderItems)
@@ -90,6 +87,7 @@ export async function POST(
 
     return ok({ id: order.id });
   } catch (e) {
+    if (e instanceof Error && e.message === "BILLED") return conflict(billedMessage);
     console.error("cancel approve error:", e);
     if (e instanceof Error && e.message === "ORDER_UPDATE_CONFLICT") {
       return conflict("注文状態が他の操作で変更されました。再読み込みしてください。");

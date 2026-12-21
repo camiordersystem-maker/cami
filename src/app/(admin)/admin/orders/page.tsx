@@ -54,6 +54,8 @@ export default async function AdminOrdersPage({
     sort === "total_asc" ? asc(schema.orders.total) :
     desc(schema.orders.createdAt);
 
+  const overdueBefore = new Date();
+  overdueBefore.setHours(overdueBefore.getHours()-48);
   let allOrders: { id: string; orderNo: string; status: string; total: number; createdAt: Date; trackingNumber: string | null; companyName: string | null }[] = [];
 
   try {
@@ -72,7 +74,14 @@ export default async function AdminOrdersPage({
       .where(conditions.length ? and(...conditions) : undefined)
       .orderBy(orderBy);
   } catch (e) {
-    console.error("admin orders list error:", e);
+    const ref = crypto.randomUUID();
+    console.error("admin orders list error", ref, e instanceof Error ? e.name : "unknown");
+    return <section role="alert" className="space-y-4">
+      <h1 className="text-xl font-bold">注文一覧を取得できませんでした</h1>
+      <p>注文の有無は未確認です。出荷前に再読み込みしてください。</p>
+      <p className="break-all text-sm">問い合わせ番号：{ref}</p>
+      <Link href="/admin/orders" className="inline-flex min-h-11 items-center text-blue-700 underline">全注文を再取得</Link>
+    </section>;
   }
 
   const orders = company
@@ -164,6 +173,8 @@ export default async function AdminOrdersPage({
                 <div key={order.id} className="grid grid-cols-2 md:grid-cols-6 items-center px-6 py-4 gap-2">
                   <div className="col-span-2">
                     <div className="font-medium text-sm text-slate-900">{order.orderNo}</div>
+                    {["confirmed","pending"].includes(order.status) && new Date(order.createdAt)<=overdueBefore &&
+                      <strong className="text-xs text-red-700">未発送：注文から48時間以上</strong>}
                     <div className="text-xs text-slate-500 mt-0.5">{order.companyName}</div>
                   </div>
                   <div className="text-xs text-slate-500 hidden md:block">{formatDate(order.createdAt)}</div>

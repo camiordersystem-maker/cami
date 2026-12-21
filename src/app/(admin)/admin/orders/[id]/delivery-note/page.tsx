@@ -1,3 +1,5 @@
+import { shippingHistory } from "@/lib/orders/shipping-state";
+import { stopped } from "@/lib/orders/shipping";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
@@ -28,6 +30,10 @@ export default async function DeliveryNotePage({ params }: { params: Promise<{ i
     .where(eq(schema.orders.id, id));
 
   if (!order) notFound();
+  const {current} = await shippingHistory(db, id);
+  if (stopped(current) || ["cancelled","cancel_requested"].includes(order.status)) {
+    return <p role="alert">この注文は出荷できません。注文詳細で配送状況を確認してください。</p>;
+  }
 
   const items = await db
     .select()

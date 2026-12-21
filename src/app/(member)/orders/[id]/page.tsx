@@ -1,4 +1,5 @@
 "use client";
+import { ShippingPanel } from "@/components/ShippingPanel";
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
@@ -139,6 +140,9 @@ export default function MemberOrderDetailPage() {
       )}
 
       {/* Shipping notification */}
+      {["pending","confirmed","shipped","delivered"].includes(order.status) &&
+        <ShippingPanel key={id} id={id} status={order.status} number={order.trackingNumber}  />}
+
       {order.status === "shipped" && (
         <div className="mb-4 bg-purple-50 border border-purple-200 rounded-xl px-4 py-3 text-sm text-purple-800">
           ご注文の商品を発送しました。お手元に届くまでしばらくお待ちください。

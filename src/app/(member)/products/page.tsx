@@ -206,21 +206,27 @@ export default function ProductsPage() {
     setOrdering(true);
     setError("");
     try {
+    const payload = {
+      shippingAddressId: selectedAddress,
+      items: cart.map(({ productId, boxes }) => ({ productId, boxes })).sort((a,b) => a.productId.localeCompare(b.productId)),
+      memo: memo || undefined,
+    };
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(payload)));
+    const slot = "cami:pending:" + Array.from(new Uint8Array(digest)).join(".");
+    const requestId = sessionStorage.getItem(slot) ?? crypto.randomUUID();
+    sessionStorage.setItem(slot, requestId);
     const res = await fetch("/api/orders", {
       method: "POST",
       signal: AbortSignal.timeout(15000),
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        shippingAddressId: selectedAddress,
-        items: cart.map((i) => ({ productId: i.productId, boxes: i.boxes })),
-        memo: memo || undefined,
-      }),
+      body: JSON.stringify({ ...payload, requestId }),
     });
     const json = await res.json().catch(() => null);
     if (res.status >= 500) throw new Error("ORDER_RESULT_UNKNOWN");
     if (!res.ok) { setError(apiErrorMessage(json, "処理を完了できませんでした。もう一度お試しください。")); return; }
     const data = apiData<{ orderId: string }>(json);
     if (!data?.orderId) throw new Error("ORDER_RESULT_UNKNOWN");
+    sessionStorage.removeItem(slot);
     router.push(`/orders/${data.orderId}`);
     } catch {
       setSubmissionUncertain(true);

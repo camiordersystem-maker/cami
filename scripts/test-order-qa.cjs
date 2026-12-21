@@ -1,0 +1,118 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+// Run only against a disposable initdb cluster in .qa-db, never an environment URL.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const { Pool } = require("pg");
+const { drizzle } = require("drizzle-orm/node-postgres");
+const Module = require("node:module");
+const context = new (require("node:async_hooks").AsyncLocalStorage)();
+const host = process.cwd() + "/.qa-db";
+assert(fs.existsSync(host + "/PG_VERSION"));
+process.env.LINE_SHIPPING_ALERTS_ENABLED="false";
+const config = { host, port:5432, user:"cami_qa", database:"postgres" };
+const root = new Pool(config);
+const database = "qa_" + Date.now();
+const pool = new Pool({...config, database});
+const db = drizzle(pool);
+process.env.DATABASE_URL = "postgresql://localhost/mock";
+require("tsx/cjs");
+const original = Module._load;
+let sends = 0;
+Module._load = function(name,...args) {
+  if(name === "@/auth") return {auth:async()=>({user:context.getStore()})};
+  if(name === "@/lib/db") return {db};
+  if(name === "@/lib/orders/post-commit-notifications") return {sendOrderPostCommitNotifications:async()=>{sends++}};
+  return original.call(this,name,...args);
+};
+const query = async (sql, values) => (await pool.query(sql,values)).rows;
+async function main(){
+  await root.query("CREATE DATABASE " + database);
+  const dir = "src/lib/db/migrations/pg/";
+  for(const file of fs.readdirSync(dir).filter(f=>f.endsWith(".sql")).sort())
+    await pool.query(fs.readFileSync(dir+file,"utf8"));
+  await query(`INSERT INTO member_ranks(id,name,rate) VALUES ('r','demo',0.5);
+    INSERT INTO members(id,email,password,company_name,contact_name,phone,address,rank_id,status)
+    SELECT i::text,i||'@example.invalid','disabled','demo','demo','000','demo','r','approved' FROM generate_series(1,10) i;
+    INSERT INTO shipping_addresses(id,member_id,label,recipient_name,postal_code,prefecture,address1,phone)
+    SELECT id,id,'demo','demo','0000000','demo','original','000' FROM members;
+    INSERT INTO products(id,name) VALUES ('p','demo');
+    INSERT INTO inventory(id,product_id,available_boxes) VALUES ('i','p',3);`);
+  const api = (path)=>require("../src/app/api/"+path+"/route.ts");
+  const call = (id,fn,data,target)=>context.run(id ? {role:"member",id} : {role:"admin",adminRole:"editor",id:"hq"},
+    ()=>fn({json:async()=>data},{params:Promise.resolve({id:target})}));
+  const place=api("orders").POST;
+  const patch=api("admin/orders/[id]").PATCH;
+  const requests=Array.from({length:10},(_,i)=>({shippingAddressId:String(i+1),items:[{productId:"p",boxes:1}],requestId:crypto.randomUUID()}));
+  const results=await Promise.all(requests.map(body=>call(body.shippingAddressId,place,body)));
+  assert.equal(results.filter(r=>r.status===201).length,3);
+  assert.equal(results.filter(r=>r.status===409).length,7);
+  const rows=await query("select * from orders");
+  assert.equal(rows.length,3);
+  const [a,b,c]=rows;
+  const body=requests[Number(a.member_id)-1];
+  await query("update orders set created_at=now()-interval '30 seconds'");
+  assert.equal((await call(a.member_id,place,body)).status,200);
+  assert.equal((await call(a.member_id,place,{...body,memo:"changed"})).status,409);
+  assert.equal(sends,3);
+  assert.equal((await query("select available_boxes from inventory"))[0].available_boxes,0);
+  for(const row of rows) assert.equal((await call(null,patch,{status:"confirmed"},row.id)).status,200);
+  assert.equal((await call(null,patch,{status:"shipped",trackingNumber:"123"},a.id)).status,200);
+  assert.equal((await call(null,patch,{trackingNumber:"  "},a.id)).status,400);
+  assert.equal((await call(null,patch,{trackingNumber:"456"},a.id)).status,400);
+  assert.equal((await call(null,patch,{trackingNumber:"456",trackingReason:"typo"},a.id)).status,200);
+  const edit={replaceId:a.member_id,label:"demo",postalCode:"0000000",prefecture:"demo",address1:"new",recipientName:"demo",phone:"000"};
+  assert.equal((await call(b.member_id,api("addresses").POST,edit)).status,409);
+  assert.equal((await call(a.member_id,api("addresses").POST,edit)).status,201);
+  const [old]=await query("select * from shipping_addresses where id=$1",[a.member_id]);
+  assert(old.deleted_at && old.address1==="original");
+  const issue = row => {
+    const date=new Date(row.created_at.getTime()+9*3600000);
+    return call(null,api("admin/invoices").POST,{year:date.getUTCFullYear(),month:date.getUTCMonth()+1,memberId:row.member_id});
+  };
+  const cancel=row=>call(null,patch,{status:"cancelled",cancelReason:"demo"},row.id);
+  assert.equal((await issue(b)).status,201);
+  assert.equal((await cancel(b)).status,409);
+  assert.equal((await call(b.member_id,api("orders/[id]/cancel-request").POST,{},b.id)).status,409);
+  const race=await Promise.all([issue(c),cancel(c)]);
+  assert.equal(race.filter(r=>r.ok).length,1);
+  assert.equal((await query("select * from invoice_orders join orders on orders.id=order_id where status='cancelled'")).length,0);
+  await query("update inventory set available_boxes=2");
+  const extra=requests.find(r=>!rows.some(row=>row.member_id===r.shippingAddressId));
+  const concurrent=await Promise.all(Array.from({length:5},()=>call(extra.shippingAddressId,place,extra)));
+  assert(concurrent.every(r=>r.ok));
+  const placed=await query("select * from orders where member_id=$1",[extra.shippingAddressId]);
+  assert.equal(placed.length,1);
+  assert.equal(sends,4);
+  assert.equal((await issue(placed[0])).status,409);
+  const shipping=api("orders/[id]/shipping");
+  const event=(version,action,more={},actor=null)=>call(actor,shipping.POST,{version,action,note:"QA",...more},placed[0].id);
+  const send=version=>call(null,patch,{status:"shipped",trackingNumber:"123456789012",shippingVersion:version},placed[0].id);
+  assert.equal((await call(a.member_id,shipping.GET,{},placed[0].id)).status,404);
+  assert.equal((await event(0,"hold",{},extra.shippingAddressId)).status,403);
+  assert.equal((await event(0,"hold")).status,200);
+  assert.equal((await event(0,"release")).status,409);
+  assert.equal((await event(1,"release")).status,200);
+  const newAddr=await call(extra.shippingAddressId,api("addresses").POST,{...edit,replaceId:undefined});
+  const addrId=(await newAddr.json()).id;
+  assert.equal((await event(2,"request",{address:b.member_id},extra.shippingAddressId)).status,400);
+  assert.equal((await event(2,"request",{address:addrId},extra.shippingAddressId)).status,200);
+  assert.equal((await call(null,patch,{status:"confirmed"},placed[0].id)).status,200);
+  assert.equal((await send(3)).status,409);
+  assert.equal((await event(3,"approve")).status,200);
+  assert.equal((await send(3)).status,409);
+  assert.equal((await event(4,"carrier",{carrier:"ヤマト運輸"})).status,200);
+  assert.equal((await event(5,"incident",{issue:"破損"})).status,200);
+  assert.equal((await send(6)).status,409);
+  assert.equal((await event(6,"resolve")).status,200);
+  const memberView=await (await call(extra.shippingAddressId,shipping.GET,{},placed[0].id)).json();
+  assert.equal(memberView.events,undefined);
+  assert.equal(memberView.current.carrier,"ヤマト運輸");
+  const both=await Promise.all([send(7),cancel(placed[0])]);
+  assert.equal(both.filter(r=>r.ok).length,1);
+  console.log("Fixture DB:",database);
+  const [remaining]=await query("select available_boxes from inventory");
+  const [final]=await query("select status from orders where id=$1",[placed[0].id]);
+  assert.equal(remaining.available_boxes,final.status==="cancelled"?2:1);
+  console.log("PASS: ten members, stock, retries, shipping, address isolation, invoicing and cancellation race");
+}
+main().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{await pool.end();await root.end()});
