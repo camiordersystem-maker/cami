@@ -1,0 +1,36 @@
+Cami isolated PostgreSQL / simulated identities / outbound notifications mocked
+base c73382b / source tree excluding QA docs d445d547c1519260931a37803e6fc0c2396028ef
+Expect exit 0; PASS lines follow assertions in scripts/test-order-qa.cjs
+2026-12-24T02:29:06.536Z DB
+PASS: editor allowlist and missing role denial
+PASS: administrator read restrictions, missing row, audit failure rollback
+PASS: admin role, pause/resume, manual fallback and restricted input
+PASS: pending registration, blocked account states, stale price and quantity bounds
+PASS: invoice total equals linked order totals
+PASS: ten members, stock, retries, shipping, address isolation, invoicing and cancellation race
+PASS: restore orders
+PASS: restore order_items
+PASS: restore inventory
+PASS: restore inventory_movements
+PASS: restore monthly_invoices
+PASS: restore invoice_orders
+PASS: restore audit_logs
+PASS: restore shipping_addresses
+DB 0
+2026-12-24T02:29:09.770Z billing
+
+billing 0
+2026-12-24T02:29:10.120Z regression
+business rules ok
+line order notification ok
+inventory arithmetic and ledger boundaries ok
+inventory API stale-screen, required reason and viewer guards ok
+Client deadlines: 4 checks PASS (timeout never implies rollback)
+Manual search, role separation, article structure and context links: PASS
+Review auth: identity binding, viewer-only, expiry, revocation, password-change invalidation, redirect rejection and secret-safe failures PASS
+Managed operations auth: editor/member identity binding, deactivation, suspension, hash revocation, no role escalation, no fallback, secret-safe failures PASS
+regression 0
+2026-12-24T02:29:18.718Z build
+✓ Compiled successfully in 7.0s
+✓ Generating static pages using 15 workers (65/65) in 1442ms
+build 0

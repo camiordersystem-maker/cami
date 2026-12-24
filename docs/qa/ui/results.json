@@ -1,0 +1,455 @@
+[
+  {
+    "width": 375,
+    "height": 812,
+    "mode": "member",
+    "requests": [
+      [
+        "https://mock.invalid/api/manual-guide",
+        {
+          "words": [
+            "配送先",
+            "配送",
+            "変更"
+          ]
+        }
+      ]
+    ],
+    "errors": [],
+    "answer": {
+      "overflow": 0,
+      "text": "操作について質問する\n手順を探す\n配送先管理を開く\n\nメニューから「配送先管理」を開きます。\n\n関連マニュアルを開く\n\n解決しない場合は、画面名とお困りの操作を本部担当者にお伝えください。パスワードは送らないでください。",
+      "links": [
+        "/help/addresses"
+      ],
+      "heights": [
+        44,
+        44
+      ]
+    },
+    "empty": {
+      "overflow": 0,
+      "text": "操作について質問する\n手順を探す\n\n該当する手順が見つかりませんでした。\n\n解決しない場合は、画面名とお困りの操作を本部担当者にお伝えください。パスワードは送らないでください。",
+      "links": [],
+      "heights": [
+        44,
+        44
+      ]
+    }
+  },
+  {
+    "width": 375,
+    "height": 812,
+    "mode": "admin",
+    "requests": [
+      [
+        "https://mock.invalid/api/manual-guide",
+        {
+          "words": [
+            "在庫",
+            "確認"
+          ]
+        }
+      ]
+    ],
+    "errors": [],
+    "answer": {
+      "overflow": 0,
+      "text": "操作について質問する\n手順を探す\n在庫管理を開く\n\n各商品のBtoB用在庫、在庫切れ・低在庫状態、在庫金額を確認します。数量は箱単位です。Amazon等を含む全倉庫の現物在庫とは別に扱います。\n\n関連マニュアルを開く\n\n解決しない場合は、画面名とお困りの操作をシステム管理者にお伝えください。パスワードは送らないでください。",
+      "links": [
+        "/admin/help/admin-inventory"
+      ],
+      "heights": [
+        44,
+        44
+      ]
+    },
+    "empty": {
+      "overflow": 0,
+      "text": "操作について質問する\n手順を探す\n\n該当する手順が見つかりませんでした。\n\n解決しない場合は、画面名とお困りの操作をシステム管理者にお伝えください。パスワードは送らないでください。",
+      "links": [],
+      "heights": [
+        44,
+        44
+      ]
+    }
+  },
+  {
+    "width": 375,
+    "height": 812,
+    "mode": "ops",
+    "requests": [
+      [
+        "https://mock.invalid/api/admin/order-maintenance",
+        {
+          "enabled": true
+        }
+      ]
+    ],
+    "errors": [],
+    "queue": {
+      "overflow": 0,
+      "text": "本部業務管理\n代理店を登録\n審査・停止・取引条件\n操作マニュアル\n\n面談結果と掛け率を確認してから承認してください。初期募集は10社までです。\n\n配送対応待ち（1）\nTEST-100 住所変更・保留\n審査待ち（1）\nテスト販売株式会社東日本営業所\n未発送（12）\n\n一覧をスクロールすると続きが表示されます。\n\nTEST-100\nTEST-101\nTEST-102\nTEST-103\nTEST-104\nTEST-105\nTEST-106\nTEST-107\nTEST-108\nTEST-109\nTEST-110\nTEST-111\n未入金の請求書（1）\nINV-001\n在庫残り10箱以下（1）\nテスト商品\n代理店別売上（配達完了月・日本時間）\n集計\nテスト販売株式会社東日本営業所第一営業部\n￥12,345,678\n検証環境：新規受注受付中\n新規受注を1時間停止",
+      "links": [
+        "/admin/members/new",
+        "/admin/members",
+        "/admin/help",
+        "/admin/orders/0",
+        "/admin/members/a",
+        "/admin/orders/0",
+        "/admin/orders/1",
+        "/admin/orders/2",
+        "/admin/orders/3",
+        "/admin/orders/4",
+        "/admin/orders/5",
+        "/admin/orders/6",
+        "/admin/orders/7",
+        "/admin/orders/8",
+        "/admin/orders/9",
+        "/admin/orders/10",
+        "/admin/orders/11",
+        "/admin/invoices",
+        "/admin/inventory"
+      ],
+      "heights": [
+        44,
+        44,
+        44
+      ]
+    },
+    "month": "2026-07",
+    "cancelRequests": 0,
+    "failure": {
+      "overflow": 0,
+      "text": "本部業務管理\n代理店を登録\n審査・停止・取引条件\n操作マニュアル\n\n面談結果と掛け率を確認してから承認してください。初期募集は10社までです。\n\n配送対応待ち（1）\nTEST-100 住所変更・保留\n審査待ち（1）\nテスト販売株式会社東日本営業所\n未発送（12）\n\n一覧をスクロールすると続きが表示されます。\n\nTEST-100\nTEST-101\nTEST-102\nTEST-103\nTEST-104\nTEST-105\nTEST-106\nTEST-107\nTEST-108\nTEST-109\nTEST-110\nTEST-111\n未入金の請求書（1）\nINV-001\n在庫残り10箱以下（1）\nテスト商品\n代理店別売上（配達完了月・日本時間）\n集計\nテスト販売株式会社東日本営業所第一営業部\n￥12,345,678\n検証環境：新規受注受付中\n新規受注を1時間停止\n\n結果が不明です。再読み込みしてください。",
+      "links": [
+        "/admin/members/new",
+        "/admin/members",
+        "/admin/help",
+        "/admin/orders/0",
+        "/admin/members/a",
+        "/admin/orders/0",
+        "/admin/orders/1",
+        "/admin/orders/2",
+        "/admin/orders/3",
+        "/admin/orders/4",
+        "/admin/orders/5",
+        "/admin/orders/6",
+        "/admin/orders/7",
+        "/admin/orders/8",
+        "/admin/orders/9",
+        "/admin/orders/10",
+        "/admin/orders/11",
+        "/admin/invoices",
+        "/admin/inventory"
+      ],
+      "heights": [
+        44,
+        44,
+        44
+      ]
+    }
+  },
+  {
+    "width": 768,
+    "height": 1024,
+    "mode": "member",
+    "requests": [
+      [
+        "https://mock.invalid/api/manual-guide",
+        {
+          "words": [
+            "配送先",
+            "配送",
+            "変更"
+          ]
+        }
+      ]
+    ],
+    "errors": [],
+    "answer": {
+      "overflow": 0,
+      "text": "操作について質問する\n手順を探す\n配送先管理を開く\n\nメニューから「配送先管理」を開きます。\n\n関連マニュアルを開く\n\n解決しない場合は、画面名とお困りの操作を本部担当者にお伝えください。パスワードは送らないでください。",
+      "links": [
+        "/help/addresses"
+      ],
+      "heights": [
+        44,
+        44
+      ]
+    },
+    "empty": {
+      "overflow": 0,
+      "text": "操作について質問する\n手順を探す\n\n該当する手順が見つかりませんでした。\n\n解決しない場合は、画面名とお困りの操作を本部担当者にお伝えください。パスワードは送らないでください。",
+      "links": [],
+      "heights": [
+        44,
+        44
+      ]
+    }
+  },
+  {
+    "width": 768,
+    "height": 1024,
+    "mode": "admin",
+    "requests": [
+      [
+        "https://mock.invalid/api/manual-guide",
+        {
+          "words": [
+            "在庫",
+            "確認"
+          ]
+        }
+      ]
+    ],
+    "errors": [],
+    "answer": {
+      "overflow": 0,
+      "text": "操作について質問する\n手順を探す\n在庫管理を開く\n\n各商品のBtoB用在庫、在庫切れ・低在庫状態、在庫金額を確認します。数量は箱単位です。Amazon等を含む全倉庫の現物在庫とは別に扱います。\n\n関連マニュアルを開く\n\n解決しない場合は、画面名とお困りの操作をシステム管理者にお伝えください。パスワードは送らないでください。",
+      "links": [
+        "/admin/help/admin-inventory"
+      ],
+      "heights": [
+        44,
+        44
+      ]
+    },
+    "empty": {
+      "overflow": 0,
+      "text": "操作について質問する\n手順を探す\n\n該当する手順が見つかりませんでした。\n\n解決しない場合は、画面名とお困りの操作をシステム管理者にお伝えください。パスワードは送らないでください。",
+      "links": [],
+      "heights": [
+        44,
+        44
+      ]
+    }
+  },
+  {
+    "width": 768,
+    "height": 1024,
+    "mode": "ops",
+    "requests": [
+      [
+        "https://mock.invalid/api/admin/order-maintenance",
+        {
+          "enabled": true
+        }
+      ]
+    ],
+    "errors": [],
+    "queue": {
+      "overflow": 0,
+      "text": "本部業務管理\n代理店を登録\n審査・停止・取引条件\n操作マニュアル\n\n面談結果と掛け率を確認してから承認してください。初期募集は10社までです。\n\n配送対応待ち（1）\nTEST-100 住所変更・保留\n審査待ち（1）\nテスト販売株式会社東日本営業所\n未発送（12）\n\n一覧をスクロールすると続きが表示されます。\n\nTEST-100\nTEST-101\nTEST-102\nTEST-103\nTEST-104\nTEST-105\nTEST-106\nTEST-107\nTEST-108\nTEST-109\nTEST-110\nTEST-111\n未入金の請求書（1）\nINV-001\n在庫残り10箱以下（1）\nテスト商品\n代理店別売上（配達完了月・日本時間）\n集計\nテスト販売株式会社東日本営業所第一営業部\n￥12,345,678\n検証環境：新規受注受付中\n新規受注を1時間停止",
+      "links": [
+        "/admin/members/new",
+        "/admin/members",
+        "/admin/help",
+        "/admin/orders/0",
+        "/admin/members/a",
+        "/admin/orders/0",
+        "/admin/orders/1",
+        "/admin/orders/2",
+        "/admin/orders/3",
+        "/admin/orders/4",
+        "/admin/orders/5",
+        "/admin/orders/6",
+        "/admin/orders/7",
+        "/admin/orders/8",
+        "/admin/orders/9",
+        "/admin/orders/10",
+        "/admin/orders/11",
+        "/admin/invoices",
+        "/admin/inventory"
+      ],
+      "heights": [
+        44,
+        44,
+        44
+      ]
+    },
+    "month": "2026-07",
+    "cancelRequests": 0,
+    "failure": {
+      "overflow": 0,
+      "text": "本部業務管理\n代理店を登録\n審査・停止・取引条件\n操作マニュアル\n\n面談結果と掛け率を確認してから承認してください。初期募集は10社までです。\n\n配送対応待ち（1）\nTEST-100 住所変更・保留\n審査待ち（1）\nテスト販売株式会社東日本営業所\n未発送（12）\n\n一覧をスクロールすると続きが表示されます。\n\nTEST-100\nTEST-101\nTEST-102\nTEST-103\nTEST-104\nTEST-105\nTEST-106\nTEST-107\nTEST-108\nTEST-109\nTEST-110\nTEST-111\n未入金の請求書（1）\nINV-001\n在庫残り10箱以下（1）\nテスト商品\n代理店別売上（配達完了月・日本時間）\n集計\nテスト販売株式会社東日本営業所第一営業部\n￥12,345,678\n検証環境：新規受注受付中\n新規受注を1時間停止\n\n結果が不明です。再読み込みしてください。",
+      "links": [
+        "/admin/members/new",
+        "/admin/members",
+        "/admin/help",
+        "/admin/orders/0",
+        "/admin/members/a",
+        "/admin/orders/0",
+        "/admin/orders/1",
+        "/admin/orders/2",
+        "/admin/orders/3",
+        "/admin/orders/4",
+        "/admin/orders/5",
+        "/admin/orders/6",
+        "/admin/orders/7",
+        "/admin/orders/8",
+        "/admin/orders/9",
+        "/admin/orders/10",
+        "/admin/orders/11",
+        "/admin/invoices",
+        "/admin/inventory"
+      ],
+      "heights": [
+        44,
+        44,
+        44
+      ]
+    }
+  },
+  {
+    "width": 1440,
+    "height": 900,
+    "mode": "member",
+    "requests": [
+      [
+        "https://mock.invalid/api/manual-guide",
+        {
+          "words": [
+            "配送先",
+            "配送",
+            "変更"
+          ]
+        }
+      ]
+    ],
+    "errors": [],
+    "answer": {
+      "overflow": 0,
+      "text": "操作について質問する\n手順を探す\n配送先管理を開く\n\nメニューから「配送先管理」を開きます。\n\n関連マニュアルを開く\n\n解決しない場合は、画面名とお困りの操作を本部担当者にお伝えください。パスワードは送らないでください。",
+      "links": [
+        "/help/addresses"
+      ],
+      "heights": [
+        44,
+        44
+      ]
+    },
+    "empty": {
+      "overflow": 0,
+      "text": "操作について質問する\n手順を探す\n\n該当する手順が見つかりませんでした。\n\n解決しない場合は、画面名とお困りの操作を本部担当者にお伝えください。パスワードは送らないでください。",
+      "links": [],
+      "heights": [
+        44,
+        44
+      ]
+    }
+  },
+  {
+    "width": 1440,
+    "height": 900,
+    "mode": "admin",
+    "requests": [
+      [
+        "https://mock.invalid/api/manual-guide",
+        {
+          "words": [
+            "在庫",
+            "確認"
+          ]
+        }
+      ]
+    ],
+    "errors": [],
+    "answer": {
+      "overflow": 0,
+      "text": "操作について質問する\n手順を探す\n在庫管理を開く\n\n各商品のBtoB用在庫、在庫切れ・低在庫状態、在庫金額を確認します。数量は箱単位です。Amazon等を含む全倉庫の現物在庫とは別に扱います。\n\n関連マニュアルを開く\n\n解決しない場合は、画面名とお困りの操作をシステム管理者にお伝えください。パスワードは送らないでください。",
+      "links": [
+        "/admin/help/admin-inventory"
+      ],
+      "heights": [
+        44,
+        44
+      ]
+    },
+    "empty": {
+      "overflow": 0,
+      "text": "操作について質問する\n手順を探す\n\n該当する手順が見つかりませんでした。\n\n解決しない場合は、画面名とお困りの操作をシステム管理者にお伝えください。パスワードは送らないでください。",
+      "links": [],
+      "heights": [
+        44,
+        44
+      ]
+    }
+  },
+  {
+    "width": 1440,
+    "height": 900,
+    "mode": "ops",
+    "requests": [
+      [
+        "https://mock.invalid/api/admin/order-maintenance",
+        {
+          "enabled": true
+        }
+      ]
+    ],
+    "errors": [],
+    "queue": {
+      "overflow": 0,
+      "text": "本部業務管理\n代理店を登録\n審査・停止・取引条件\n操作マニュアル\n\n面談結果と掛け率を確認してから承認してください。初期募集は10社までです。\n\n配送対応待ち（1）\nTEST-100 住所変更・保留\n審査待ち（1）\nテスト販売株式会社東日本営業所\n未発送（12）\n\n一覧をスクロールすると続きが表示されます。\n\nTEST-100\nTEST-101\nTEST-102\nTEST-103\nTEST-104\nTEST-105\nTEST-106\nTEST-107\nTEST-108\nTEST-109\nTEST-110\nTEST-111\n未入金の請求書（1）\nINV-001\n在庫残り10箱以下（1）\nテスト商品\n代理店別売上（配達完了月・日本時間）\n集計\nテスト販売株式会社東日本営業所第一営業部\n￥12,345,678\n検証環境：新規受注受付中\n新規受注を1時間停止",
+      "links": [
+        "/admin/members/new",
+        "/admin/members",
+        "/admin/help",
+        "/admin/orders/0",
+        "/admin/members/a",
+        "/admin/orders/0",
+        "/admin/orders/1",
+        "/admin/orders/2",
+        "/admin/orders/3",
+        "/admin/orders/4",
+        "/admin/orders/5",
+        "/admin/orders/6",
+        "/admin/orders/7",
+        "/admin/orders/8",
+        "/admin/orders/9",
+        "/admin/orders/10",
+        "/admin/orders/11",
+        "/admin/invoices",
+        "/admin/inventory"
+      ],
+      "heights": [
+        44,
+        44,
+        44
+      ]
+    },
+    "month": "2026-07",
+    "cancelRequests": 0,
+    "failure": {
+      "overflow": 0,
+      "text": "本部業務管理\n代理店を登録\n審査・停止・取引条件\n操作マニュアル\n\n面談結果と掛け率を確認してから承認してください。初期募集は10社までです。\n\n配送対応待ち（1）\nTEST-100 住所変更・保留\n審査待ち（1）\nテスト販売株式会社東日本営業所\n未発送（12）\n\n一覧をスクロールすると続きが表示されます。\n\nTEST-100\nTEST-101\nTEST-102\nTEST-103\nTEST-104\nTEST-105\nTEST-106\nTEST-107\nTEST-108\nTEST-109\nTEST-110\nTEST-111\n未入金の請求書（1）\nINV-001\n在庫残り10箱以下（1）\nテスト商品\n代理店別売上（配達完了月・日本時間）\n集計\nテスト販売株式会社東日本営業所第一営業部\n￥12,345,678\n検証環境：新規受注受付中\n新規受注を1時間停止\n\n結果が不明です。再読み込みしてください。",
+      "links": [
+        "/admin/members/new",
+        "/admin/members",
+        "/admin/help",
+        "/admin/orders/0",
+        "/admin/members/a",
+        "/admin/orders/0",
+        "/admin/orders/1",
+        "/admin/orders/2",
+        "/admin/orders/3",
+        "/admin/orders/4",
+        "/admin/orders/5",
+        "/admin/orders/6",
+        "/admin/orders/7",
+        "/admin/orders/8",
+        "/admin/orders/9",
+        "/admin/orders/10",
+        "/admin/orders/11",
+        "/admin/invoices",
+        "/admin/inventory"
+      ],
+      "heights": [
+        44,
+        44,
+        44
+      ]
+    }
+  }
+]

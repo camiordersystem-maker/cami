@@ -11,6 +11,7 @@ assert(fs.existsSync(host + "/PG_VERSION"));
 process.env.LINE_SHIPPING_ALERTS_ENABLED="false";
 const config = { host, port:5432, user:"cami_qa", database:"postgres" };
 const root = new Pool(config);
+let createdFixture=false;
 const database = "qa_" + Date.now();
 const pool = new Pool({...config, database});
 const db = drizzle(pool);
@@ -27,6 +28,7 @@ Module._load = function(name,...args) {
 const query = async (sql, values) => (await pool.query(sql,values)).rows;
 async function main(){
   await root.query("CREATE DATABASE " + database);
+  createdFixture=true;
   const dir = "src/lib/db/migrations/pg/";
   for(const file of fs.readdirSync(dir).filter(f=>f.endsWith(".sql")).sort())
     await pool.query(fs.readFileSync(dir+file,"utf8"));
@@ -43,6 +45,53 @@ async function main(){
   const place=api("orders").POST;
   const patch=api("admin/orders/[id]").PATCH;
   const requests=Array.from({length:10},(_,i)=>({shippingAddressId:String(i+1),items:[{productId:"p",boxes:1}],requestId:crypto.randomUUID()}));
+  process.env.APP_ENV="staging";
+  process.env.CAMI_FREE_AI_VERIFIED="false";
+  const {requireEditor}=require("../src/lib/admin-auth.ts");
+  for(const adminRole of [undefined,"other","viewer"]) assert.equal(requireEditor({user:{role:"admin",adminRole}}).status,403);
+  for(const adminRole of ["editor","superadmin"]) assert.equal(requireEditor({user:{role:"admin",adminRole}}),null);
+  console.log("PASS: editor allowlist and missing role denial");
+  const admins=api("admin/administrators");
+  const asAdmin=(role,fn,body)=>context.run({role:"admin",adminRole:role,id:"qa"},()=>fn({json:async()=>body}));
+  for(const role of ["viewer","editor"]) assert.equal((await asAdmin(role,admins.GET)).status,403);
+  assert.equal((await asAdmin("superadmin",admins.GET)).status,200);
+  assert.equal((await asAdmin("superadmin",admins.PUT,{id:"missing",name:"test"})).status,404);
+  await query("insert into admins(id,name,email,password) values ('fixture','before','demo@example.invalid','disabled')");
+  await query("alter table audit_logs add constraint simulate_failure check (action <> 'update_admin')");
+  assert.equal((await asAdmin("superadmin",admins.PUT,{id:"fixture",name:"after"})).status,500);
+  assert.equal((await query("select name from admins where id='fixture'"))[0].name,"before");
+  console.log("PASS: administrator read restrictions, missing row, audit failure rollback");
+  const maintenance=api("admin/order-maintenance").POST;
+  const toggle=enabled=>context.run({role:"admin",adminRole:"superadmin",id:"qa"},
+    ()=>maintenance({json:async()=>({enabled})}));
+  assert.equal((await call(null,maintenance,{enabled:true})).status,403);
+  assert.equal((await toggle(true)).status,200);
+  assert.equal((await call("1",place,requests[0])).status,409);
+  assert.equal((await query("select * from orders")).length,0);
+  assert.equal((await toggle(false)).status,200);
+  const guide=api("manual-guide").POST;
+  assert.equal((await call("1",guide,{words:["private@example.invalid"]})).status,400);
+  const result=await (await call("1",guide,{words:["配送先","変更"]})).json();
+  assert.equal(result.aiUsed,false);
+  assert(result.slug);
+  console.log("PASS: admin role, pause/resume, manual fallback and restricted input");
+  const created=await call(null,api("admin/members").POST,{companyName:"QA",contactName:"demo",phone:"000",
+    address:"demo",email:"pending@example.invalid",password:crypto.randomUUID(),rankId:"r"});
+  assert.equal(created.status,201);
+  assert.equal((await query("select status from members where email='pending@example.invalid'"))[0].status,"pending");
+  const testBody=requests[0];
+  for (const state of ["pending","suspended","rejected"]) {
+    await query("update members set status=$1 where id='1'",[state]);
+    assert.equal((await call("1",place,testBody)).status,403);
+  }
+  await query("update members set status='approved' where id='1'");
+  assert.equal((await call("1",place,{...testBody,expectedTotal:1})).status,409);
+  for(const boxes of [0,-1,1.5,2147483647]){
+    assert.equal((await call("1",place,{...testBody,items:[{productId:"p",boxes}]})).status,400);
+  }
+  assert.equal((await query("select * from orders")).length,0);
+  assert.equal(sends,0);
+  console.log("PASS: pending registration, blocked account states, stale price and quantity bounds");
   const results=await Promise.all(requests.map(body=>call(body.shippingAddressId,place,body)));
   assert.equal(results.filter(r=>r.status===201).length,3);
   assert.equal(results.filter(r=>r.status===409).length,7);
@@ -109,10 +158,31 @@ async function main(){
   assert.equal(memberView.current.carrier,"ヤマト運輸");
   const both=await Promise.all([send(7),cancel(placed[0])]);
   assert.equal(both.filter(r=>r.ok).length,1);
-  console.log("Fixture DB:",database);
+  const mismatch=await query(`select i.id from monthly_invoices i left join invoice_orders l on i.id=l.invoice_id
+    left join orders o on o.id=l.order_id group by i.id having i.total is distinct from sum(o.total)`);
+  assert.equal(mismatch.length,0);
+  console.log("PASS: invoice total equals linked order totals");
   const [remaining]=await query("select available_boxes from inventory");
   const [final]=await query("select status from orders where id=$1",[placed[0].id]);
   assert.equal(remaining.available_boxes,final.status==="cancelled"?2:1);
   console.log("PASS: ten members, stock, retries, shipping, address isolation, invoicing and cancellation race");
 }
-main().catch(e=>{console.error(e);process.exitCode=1}).finally(async()=>{await pool.end();await root.end()});
+async function verifyRestore(){
+  const run=(cmd,args,input)=>require("node:child_process").execFileSync(cmd,["-h",host,"-p","5432","-U","cami_qa",...args],{input});
+  const dest=database+"_copy";
+  const dump=run("pg_dump",["-Fc",database]);
+  await root.query("CREATE DATABASE "+dest);
+  try {
+    run("pg_restore",["--exit-on-error","-d",dest],dump);
+    for(const table of ["orders","order_items","inventory","inventory_movements","monthly_invoices","invoice_orders","audit_logs","shipping_addresses"]){
+      const read=name=>run("psql",["-XAt",name,"-c","select row_to_json(t)::text from "+table+" t order by 1"]);
+      assert(read(database).equals(read(dest)),table);
+      console.log("PASS: restore "+table);
+    }
+  } finally { await root.query("DROP DATABASE "+dest); }
+}
+main().then(verifyRestore).catch(e=>{console.error(e.name,e.code,e.stack?.match(/test-order-qa.cjs:\d+/)?.[0],Number.isInteger(e.actual)?e.actual:"");process.exitCode=1}).finally(async()=>{
+  await pool.end();
+  if (createdFixture) await root.query("DROP DATABASE "+database);
+  await root.end();
+});

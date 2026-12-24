@@ -1,0 +1,16 @@
+ID	優先度	条件・原因	影響と優先理由	対応・再確認	対象
+S01	S	障害時の保持期間・復旧目標が未合意	取引消失を排除できない	模擬8表一致、実サービス保証未確認	operations.md
+S02	S	受付停止は検証の新規注文のみ	復旧時の書込継続	開始後の拒否と再開確認、全停止は要承認	src/lib/order-maintenance.ts
+S03	S	直接登録時に即時承認	審査前取引	審査待ちへ変更、保存確認。運用合意待ち	api/admin/members
+S04	S	古い価格・数量過大・未承認	意図しない取引	価格照合、整数上限、状態再確認PASS。旧クライアントは価格照合なし	api/orders
+S05	S	入金済み・既請求の再集計	過請求	除外・重複検出・上限、金額試験PASS。精算ルール確認待ち	api/admin/invoices
+A01	A	一般管理者への管理者情報表示	個人情報過剰開示	最高管理者限定、3権限PASS	api/admin/administrators
+A02	A	管理者更新と監査の分離	履歴欠落	PG同一取引、強制失敗時の取消PASS	api/admin/administrators
+A03	A	死活だけでは通知障害を判定できない	受注見逃し	外部通知禁止のため未検証、朝夕照合	operations.md
+A04	A	初期認証情報の再表示	画面経由の漏洩	入力マスクと再表示削除、実機未確認	admin/members/new
+A05	A	結合試験で1回原因不明の失敗	不安定性	以後6回連続成功。採番衝突対策後も再現監視継続	scripts/test-order-qa.cjs
+A06	A	代理店追加時の従来認証負荷	ログイン不能の懸念	実Workerで新規10社の検証待ち	src/auth.ts
+B01	B	権限欠落時の編集許可	将来の誤許可	明示許可リスト、5条件PASS	src/lib/admin-auth.ts
+B02	B	在庫検索でログイン表示	誤案内	重み修正、3幅再試験PASS	src/lib/manual-guide.ts
+B03	B	長い一覧の続きが不明	見落とし	スクロール案内追加済み	admin/operations
+C01	C	分納・部分返品・倉庫連携は未確定	拡張時の二重計上	現状は記録のみ、別途要件化	業務範囲

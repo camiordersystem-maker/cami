@@ -219,7 +219,7 @@ export default function ProductsPage() {
       method: "POST",
       signal: AbortSignal.timeout(15000),
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, requestId }),
+      body: JSON.stringify({ ...payload, requestId, expectedTotal: total }),
     });
     const json = await res.json().catch(() => null);
     if (res.status >= 500) throw new Error("ORDER_RESULT_UNKNOWN");

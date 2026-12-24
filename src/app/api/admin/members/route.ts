@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
         phone,
         address,
         businessDescription: businessDescription ?? null,
-        status: "approved",
+        status: "pending",
         rankId,
       })
       .returning({ id: schema.members.id });
@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
       action: "create_member",
       targetType: "member",
       targetId: member.id,
-      afterValue: JSON.stringify({ email, companyName, status: "approved" }),
+      afterValue: JSON.stringify({ status: "pending" }),
     });
 
     return NextResponse.json({ memberId: member.id }, { status: 201 });

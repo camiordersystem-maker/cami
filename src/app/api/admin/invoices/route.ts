@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
-import { eq, desc, and, gte, lt } from "drizzle-orm";
+import { eq, desc, and, gte, lt, inArray } from "drizzle-orm";
+import { invoiceTotals, isBillable } from "./billing";
 import { requireEditor } from "@/lib/admin-auth";
 import { generateInvoiceNo, lastDayOfMonth } from "@/lib/utils";
 import { withMemberLock } from "@/lib/orders/serialize";
@@ -86,17 +87,25 @@ export async function POST(req: NextRequest) {
       if (orders.some((o: typeof orders[0]) => ["pending", "cancel_requested"].includes(o.status))) {
         return NextResponse.json({ error: "未確認またはキャンセル申込中の注文を処理してから発行してください。" }, { status: 409 });
       }
-      const billableOrders = orders.filter((o: typeof orders[0]) =>
-        ["confirmed", "shipped", "delivered"].includes(o.status)
-      );
+      const billableOrders = orders.filter(isBillable);
 
       if (billableOrders.length === 0) {
         return NextResponse.json({ error: "この月に請求対象の注文がありません" }, { status: 400 });
       }
 
-      const subtotal = billableOrders.reduce((s: number, o: typeof billableOrders[0]) => s + o.subtotal, 0);
-      const taxAmount = billableOrders.reduce((s: number, o: typeof billableOrders[0]) => s + o.taxAmount, 0);
-      const total = subtotal + taxAmount;
+      const [billed] = await tx.select({ id: schema.invoiceOrders.invoiceId })
+        .from(schema.invoiceOrders)
+        .where(inArray(schema.invoiceOrders.orderId, billableOrders.map((o: typeof orders[0]) => o.id)))
+        .limit(1);
+      if (billed) {
+        return NextResponse.json({ error: "別の請求書に含まれる注文があります。請求履歴を確認してください。" }, { status: 409 });
+      }
+
+      const totals = invoiceTotals(billableOrders);
+      if (!totals) {
+        return NextResponse.json({ error: "注文金額の不整合または請求額の上限超過です。注文内訳を確認してください。" }, { status: 422 });
+      }
+      const { subtotal, taxAmount, total } = totals;
 
       const paymentDueDate = lastDayOfMonth(
         month === 12 ? year + 1 : year,

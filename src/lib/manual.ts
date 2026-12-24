@@ -261,7 +261,7 @@ export const adminManualArticles: ManualArticle[] = [
     screenshot: "/manual/screenshots/admin/members.png",
     audience: "本部管理者・編集者",
     steps: [
-      { title: "会員管理を開く", body: "申請中・承認済みなどの会員を一覧で確認します。" },
+      { title: "会員管理を開く", body: "本部で新規登録した店舗も審査待ちです。初期パスワードは再表示できません。面談結果・掛け率の確認後に承認し、本人に個別に案内します。" },
       { title: "申請内容を確認する", body: "会社・サロン情報、担当者、連絡先、事業概要を確認します。" },
       { title: "承認または却下する", body: "審査結果に応じて会員ステータスを更新します。approvedの会員だけが会員としてログインできます。" },
       { title: "ランクを設定する", body: "会員ランクを変更すると、以後の注文価格計算にそのランクの掛け率が利用されます。" },

@@ -129,6 +129,7 @@ export default async function AdminDashboardPage() {
     <div>
       <div className="mb-8">
         <h1 className="text-2xl font-bold text-slate-900">ダッシュボード</h1>
+        <Link href="/admin/operations" className="inline-flex min-h-11 items-center text-blue-700 underline">本部業務管理・対応待ち一覧</Link>
         <p className="text-slate-500 text-sm mt-1">Cami 本部管理システム</p>
       </div>
 

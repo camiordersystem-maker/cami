@@ -1,3 +1,4 @@
+import { ordersPaused } from "@/lib/order-maintenance";
 import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
@@ -17,6 +18,7 @@ const orderItemSchema = z.object({
 });
 
 const createOrderSchema = z.object({
+  expectedTotal: z.number().int().nonnegative().optional(),
   requestId: z.string().uuid().optional(),
   shippingAddressId: z.string(),
   items: z.array(orderItemSchema).min(1),
@@ -82,6 +84,7 @@ export async function POST(req: NextRequest) {
   try {
     const previous = await replay(db);
     if (previous) return ok({ orderId: previous.id, orderNo: previous.orderNo }, "受付済みの注文です");
+    if (await ordersPaused()) return conflict("メンテナンスのため新規受注を一時停止しています。時間をおいてお試しください。");
     const [member] = await db
       .select({ id: schema.members.id, email: schema.members.email, companyName: schema.members.companyName, contactName: schema.members.contactName, phone: schema.members.phone, address: schema.members.address, rankId: schema.members.rankId })
       .from(schema.members)
@@ -160,19 +163,11 @@ export async function POST(req: NextRequest) {
 
     const taxAmount = Math.round(subtotal * TAX_RATE);
     const total = subtotal + taxAmount;
+    if (!Number.isSafeInteger(total) || total < 0 || total > 2147483647) return validationError("注文金額が範囲外です。箱数をご確認ください。");
+    if (parsed.data.expectedTotal !== undefined && parsed.data.expectedTotal !== total)
+      return conflict("金額が変更されました。再読み込みして価格を確認してください。");
 
-    // orderNo has a unique constraint; retry generation if the random
-    // suffix collides with an existing order on the same day.
     let orderNo = generateOrderNo();
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const [dup] = await db
-        .select({ id: schema.orders.id })
-        .from(schema.orders)
-        .where(eq(schema.orders.orderNo, orderNo))
-        .limit(1);
-      if (!dup) break;
-      orderNo = generateOrderNo();
-    }
 
     // 同一会員の同時多重送信（ダブルクリック・ネットワーク再送）で同じ内容の
     // 注文が複数作成されるのを防ぐため、会員単位のアドバイザリロックで
@@ -193,6 +188,10 @@ export async function POST(req: NextRequest) {
     const order = await run(async (tx) => {
       const previous = await replay(tx);
       if (previous) return previous;
+      const [account] = await tx.select({ status: schema.members.status, rankId: schema.members.rankId })
+        .from(schema.members).where(eq(schema.members.id, memberId));
+      if (account?.status !== "approved") throw new Error("NOT_APPROVED");
+      if (account.rankId !== member.rankId) throw new Error("RANK_CHANGED");
       const [activeAddress] = await tx.select({ id: schema.shippingAddresses.id }).from(schema.shippingAddresses)
         .where(and(eq(schema.shippingAddresses.id, shippingAddressId), eq(schema.shippingAddresses.memberId, memberId),
           isNull(schema.shippingAddresses.deletedAt)));
@@ -227,7 +226,7 @@ export async function POST(req: NextRequest) {
           }
         }
       }
-      const [created] = await tx
+      const insertOrder = () => tx
         .insert(schema.orders)
         .values({
           id: operationId,
@@ -243,7 +242,15 @@ export async function POST(req: NextRequest) {
           lastStatusChangedAt: new Date(),
           lastStatusChangedBy: memberId,
         })
+        .onConflictDoNothing({ target: schema.orders.orderNo })
         .returning();
+
+      let [created] = await insertOrder();
+      for (let attempt = 0; !created && attempt < 5; attempt++) {
+        orderNo = generateOrderNo();
+        [created] = await insertOrder();
+      }
+      if (!created) throw new Error("ORDER_NUMBER_BUSY");
 
       await tx.insert(schema.orderItems).values(
         orderItemValues.map((item) => ({ ...item, orderId: created.id }))
@@ -311,6 +318,8 @@ export async function POST(req: NextRequest) {
 
     return ok({ orderId: order.id, orderNo: order.orderNo }, "注文を作成しました", { status: 201 });
   } catch (e) {
+    if (e instanceof Error && e.message === "NOT_APPROVED") return forbidden();
+    if (e instanceof Error && e.message === "RANK_CHANGED") return conflict("取引条件が変わりました。再読み込みしてください。");
     if (e instanceof Error && e.message === "KEY_CONFLICT") return conflict("受付済みの注文と内容が異なります。履歴をご確認ください。");
     if (e instanceof Error && e.message === "STALE_ADDRESS") return conflict("配送先が変更されました。選び直してください。");
     if (e instanceof Error && (e.message === "INSUFFICIENT_STOCK" || e.message === "INVENTORY_CONFLICT")) {

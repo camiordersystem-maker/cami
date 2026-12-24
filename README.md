@@ -93,3 +93,6 @@ Production runtime must use PostgreSQL and requires an Auth secret. Production D
 Production deploy, Production DB mutation/migration, DNS/custom-domain changes, LINE configuration writes, storage creation, and paid-service changes are separate controlled operations.
 
 Use the release and rollback runbooks under `docs/` and require explicit scope approval before changing Production.
+
+## 検証版の変更と受入条件
+[レビュー・再試験手順](docs/qa/README.md) / [操作確認表](docs/client/pilot.md)

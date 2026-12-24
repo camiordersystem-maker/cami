@@ -51,8 +51,8 @@ export async function GET(
       const orderIds = snapshotRows.map((r: { orderId: string }) => r.orderId);
       billableOrders = await db.select().from(schema.orders).where(inArray(schema.orders.id, orderIds));
     } else {
-      const periodStart = new Date(invoice.year, invoice.month - 1, 1);
-      const periodEnd = new Date(invoice.year, invoice.month, 1);
+      const periodStart = new Date(Date.UTC(invoice.year, invoice.month - 1, 1, -9));
+      const periodEnd = new Date(Date.UTC(invoice.year, invoice.month, 1, -9));
       const orders = await db
         .select()
         .from(schema.orders)
@@ -97,12 +97,13 @@ export async function PATCH(
   const authErr = requireEditor(session);
   if (authErr) return authErr;
 
-  const body = await req.json().catch(() => ({}));
+  const body = await req.json().catch(() => null);
   const parsed = z
     .object({
       paymentStatus: z.enum(["unpaid", "paid", "overdue"]).optional(),
       note: z.string().max(500).optional(),
     })
+    .refine(data => data.paymentStatus !== undefined || data.note !== undefined)
     .safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "入力内容を確認してください" }, { status: 400 });
@@ -124,14 +125,6 @@ export async function PATCH(
       .update(schema.monthlyInvoices)
       .set(updates as Partial<typeof schema.monthlyInvoices.$inferInsert>)
       .where(eq(schema.monthlyInvoices.id, (await params).id));
-
-    if (invoice.paymentStatus !== "paid" && parsed.data.paymentStatus === "paid") {
-      await db.insert(schema.notifications).values({
-        memberId: invoice.memberId,
-        type: "invoice_issued",
-        message: `請求書が発行されました（${invoice.invoiceNo}）`,
-      }).catch(() => {});
-    }
 
     if (invoice.paymentStatus !== "overdue" && parsed.data.paymentStatus === "overdue") {
       const overdueAlertsEnabled = await isFeatureEnabled(FEATURE_FLAGS.PAYMENT_OVERDUE_ALERTS).catch(() => false);

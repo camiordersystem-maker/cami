@@ -19,7 +19,7 @@ export default function AdminNewMemberPage() {
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [created, setCreated] = useState<{ memberId: string; email: string; password: string } | null>(null);
+  const [created, setCreated] = useState<{ memberId: string; email: string } | null>(null);
 
   useEffect(() => {
     fetch("/api/admin/ranks")
@@ -51,7 +51,8 @@ export default function AdminNewMemberPage() {
         setError((data as { error?: string }).error ?? "処理を完了できませんでした。もう一度お試しください。");
         return;
       }
-      setCreated({ memberId: (data as { memberId: string }).memberId, email: form.email, password: form.password });
+      update("password", "");
+      setCreated({ memberId: (data as { memberId: string }).memberId, email: form.email });
     } catch {
       setSubmitting(false);
       setError("通信に失敗しました。通信環境をご確認のうえ、もう一度お試しください。");
@@ -65,19 +66,15 @@ export default function AdminNewMemberPage() {
           <h1 className="text-2xl font-bold text-slate-900">店舗登録完了</h1>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 p-6 max-w-lg">
-          <div className="text-green-700 font-semibold mb-4">店舗アカウントを作成しました</div>
+          <div className="text-green-700 font-semibold mb-4">審査待ちで登録しました</div>
           <div className="space-y-3 mb-6">
             <div>
               <div className="text-xs text-slate-500 mb-0.5">ログインID（メールアドレス）</div>
               <div className="font-mono text-sm bg-slate-100 rounded-lg px-3 py-2 select-all">{created.email}</div>
             </div>
-            <div>
-              <div className="text-xs text-slate-500 mb-0.5">初期パスワード</div>
-              <div className="font-mono text-sm bg-slate-100 rounded-lg px-3 py-2 select-all">{created.password}</div>
-            </div>
           </div>
           <p className="text-xs text-slate-500 mb-6">
-            上記のログイン情報を店舗担当者へお伝えください。
+            面談結果と掛け率を確認し、店舗詳細で承認してから担当者へ個別にご案内ください。
           </p>
           <div className="flex gap-3">
             <Link
@@ -169,13 +166,14 @@ export default function AdminNewMemberPage() {
             </label>
             <input
               aria-label="初期パスワード"
-              type="text"
+              autoComplete="new-password"
+              type="password"
               required
               minLength={8}
               value={form.password}
               onChange={(e) => update("password", e.target.value)}
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="8文字以上"
+              placeholder="8文字以上（登録後は再表示できません）"
             />
           </div>
         </div>
