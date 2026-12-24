@@ -17,12 +17,23 @@ export function getAuthSecret(): string | undefined {
   return process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
 }
 
+export function stagingDatabaseMatches(value: string) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.replace("-pooler.", ".");
+    return isPostgresUrl(value) && host === "ep-wild-hat-aocevpu6.c-2.ap-southeast-1.aws.neon.tech"
+      && url.pathname === "/staging" && !["host","hostaddr","database","dbname","options"].some(k=>url.searchParams.has(k));
+  } catch { return false; }
+}
+
 export function assertRuntimeEnv() {
   const nodeEnv = process.env.NODE_ENV;
   const vercelEnv = process.env.VERCEL_ENV;
   const databaseUrl = process.env.DATABASE_URL ?? "";
   const isProductionRuntime = nodeEnv === "production" || vercelEnv === "production";
 
+  if (process.env.APP_ENV === "staging" && process.env.RUNTIME_TARGET === "cloudflare-workers"
+      && !stagingDatabaseMatches(databaseUrl)) throw new Error("STAGING_DB_MISMATCH");
   if (!isProductionRuntime) return;
 
   if (!databaseUrl) {

@@ -43,6 +43,7 @@ type InvoiceDetail = {
   taxAmount: number;
   total: number;
   paymentStatus: string;
+  paymentMismatch?: boolean | null;
   paymentDueDate: string | null;
   note: string | null;
   issuedAt: string;
@@ -119,11 +120,13 @@ export default function AdminInvoiceDetailPage() {
     setUpdating(true);
     setMessage(null);
     const res = await fetch(`/api/admin/invoices/${id}`, {
+      signal: AbortSignal.timeout(15000),
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paymentStatus: status }),
-    });
+      body: JSON.stringify({ paymentStatus: status, expectedPaymentStatus: invoice?.paymentStatus }),
+    }).catch(() => null);
     setUpdating(false);
+    if (!res || res.redirected) { setMessage({text:"更新結果が不明です。再操作前に再読み込みしてください。",ok:false}); return; }
     if (res.ok) {
       setMessage({ text: "支払い状況を更新しました", ok: true });
       load();
@@ -136,11 +139,12 @@ export default function AdminInvoiceDetailPage() {
   if (loading) return <div className="flex items-center justify-center h-64 text-slate-400 text-sm">読み込み中...</div>;
   if (!invoice) return <div className="text-center py-20 text-slate-400">請求書が見つかりません</div>;
 
-  const registrationNo = settings?.invoiceRegistrationNo || "T0000000000000";
+  const registrationNo = settings?.invoiceRegistrationNo || "未設定";
 
   return (
     <div>
       {ConfirmDialog}
+      {invoice.paymentMismatch && <p role="alert" className="mb-4 border-l-4 border-amber-600 bg-amber-50 p-3 text-sm print:hidden">要確認：請求書と注文で入金状態が一致しません。督促や再請求の前に入金記録を照合してください。</p>}
       <div className="mb-6 flex items-center gap-3">
         <Link href="/admin/invoices" className="text-slate-500 hover:text-slate-700 text-sm">← 請求書一覧</Link>
         <span className="text-slate-300">/</span>

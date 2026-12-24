@@ -1,6 +1,5 @@
 import { auth } from "@/auth";
 import { requireSuperAdmin } from "@/lib/admin-auth";
-import { db } from "@/lib/db";
 import { featureFlags, auditLogs } from "@/lib/db/schema";
 import { pauseKey } from "@/lib/order-maintenance";
 import { withMemberLock } from "@/lib/orders/serialize";

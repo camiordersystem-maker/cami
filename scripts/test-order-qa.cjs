@@ -132,6 +132,9 @@ async function main(){
   const placed=await query("select * from orders where member_id=$1",[extra.shippingAddressId]);
   assert.equal(placed.length,1);
   assert.equal(sends,4);
+  assert.equal((await call(extra.shippingAddressId,place,{...extra,requestId:crypto.randomUUID()})).status,409);
+  assert.equal(sends,4);
+  console.log("PASS: cross-device duplicate cart blocked");
   assert.equal((await issue(placed[0])).status,409);
   const shipping=api("orders/[id]/shipping");
   const event=(version,action,more={},actor=null)=>call(actor,shipping.POST,{version,action,note:"QA",...more},placed[0].id);

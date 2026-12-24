@@ -46,7 +46,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
     .where(eq(schema.members.id, session.user.id));
 
   const settings = await getSettings();
-  const registrationNo = settings?.invoiceRegistrationNo || "T0000000000000";
+  const registrationNo = settings?.invoiceRegistrationNo || "未設定";
   const taxRate = typeof order.taxRate === "string" ? parseFloat(order.taxRate) : (order.taxRate ?? 0);
   const taxRatePercent = Math.round(taxRate * 100);
   const taxAmount = order.taxAmount ?? 0;

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { and, desc, eq, gte, inArray, lt, lte, ne, sum } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, lt, lte, ne, sum } from "drizzle-orm";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { orders, members, monthlyInvoices, auditLogs, products, inventory } from "@/lib/db/schema";
@@ -8,9 +8,43 @@ import { OrderPause } from "@/components/OrderPause";
 import { ordersPaused } from "@/lib/order-maintenance";
 import { INVENTORY_WARNING_THRESHOLD } from "@/lib/constants";
 import { formatCurrency } from "@/lib/utils";
-import { stopped, type Shipping } from "@/lib/orders/shipping";
+import { stopped } from "@/lib/orders/shipping";
+import { decodeShippingHistory } from "@/lib/orders/shipping-state";
 
 type Item={id:string; label:string};
+async function shippingIncidents() {
+  const incidents: Item[] = [];
+  const filter = and(eq(auditLogs.action,"shipping_event"),eq(auditLogs.targetType,"order"));
+  const size = 100;
+  let cursor: string | undefined;
+  // Page by order so a version chain never straddles batches.
+  for (;;) {
+    const ids = db.select({id:orders.id}).from(orders).innerJoin(auditLogs,eq(orders.id,auditLogs.targetId))
+      .where(and(filter,ne(orders.status,"cancelled"),cursor === undefined ? undefined : gt(orders.id,cursor)))
+      .groupBy(orders.id).orderBy(orders.id).limit(size);
+    const rows = await db.select({id:orders.id,label:orders.orderNo,value:auditLogs.afterValue})
+      .from(auditLogs).innerJoin(orders,eq(orders.id,auditLogs.targetId))
+      .where(and(filter,inArray(orders.id,ids))).orderBy(orders.id);
+    const groups = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const group = groups.get(row.id);
+      if (group) group.push(row);
+      else groups.set(row.id,[row]);
+    }
+    for (const [id,history] of groups) {
+      cursor = id;
+      const {label} = history[0];
+      try {
+        const {current:s} = decodeShippingHistory(history);
+        if (stopped(s)) incidents.push({id,label:label+" "+[s.issue,s.requested&&"住所変更",s.hold&&"保留"].filter(Boolean).join("・")});
+      } catch (error) {
+        if (!(error instanceof Error && error.message === "INVALID_SHIPPING_HISTORY")) throw error;
+        incidents.push({id,label:label+" 配送履歴異常・要確認"});
+      }
+    }
+    if (groups.size < size) return incidents;
+  }
+}
 function Queue({title,href,rows}:{title:string;href:string;rows:Item[]}) {
   return <section className="min-w-0 border-t py-4">
     <h2 className="font-semibold">{title}（{rows.length}）</h2>
@@ -28,7 +62,7 @@ export default async function Operations({searchParams}:{searchParams:Promise<{m
   const start=new Date(month+"-01T00:00:00+09:00");
   const [year,m]=month.split("-").map(Number);
   const end=new Date(Date.UTC(year,m,1,-9));
-  const [pending,shipping,bills,stock,sales,events,paused]=await Promise.all([
+  const [pending,shipping,bills,stock,sales,incidents,paused]=await Promise.all([
     db.select({id:members.id,label:members.companyName}).from(members).where(eq(members.status,"pending")),
     db.select({id:orders.id,label:orders.orderNo}).from(orders).where(inArray(orders.status,["pending","confirmed"])).orderBy(orders.createdAt),
     db.select({id:monthlyInvoices.id,label:monthlyInvoices.invoiceNo}).from(monthlyInvoices).where(ne(monthlyInvoices.paymentStatus,"paid")),
@@ -36,16 +70,9 @@ export default async function Operations({searchParams}:{searchParams:Promise<{m
       .where(and(eq(products.isActive,true),lte(inventory.availableBoxes,INVENTORY_WARNING_THRESHOLD))),
     db.select({id:members.id,name:members.companyName,total:sum(orders.total)}).from(orders).innerJoin(members,eq(orders.memberId,members.id))
       .where(and(eq(orders.status,"delivered"),gte(orders.deliveredAt,start),lt(orders.deliveredAt,end))).groupBy(members.id,members.companyName).orderBy(desc(sum(orders.total))),
-    db.select({id:orders.id,label:orders.orderNo,value:auditLogs.afterValue}).from(auditLogs).innerJoin(orders,eq(orders.id,auditLogs.targetId))
-      .where(and(eq(auditLogs.action,"shipping_event"),eq(auditLogs.targetType,"order"),ne(orders.status,"cancelled"))),
+    shippingIncidents(),
     ordersPaused()
   ]);
-  const latest=new Map<string,Item & {state:Shipping}>();
-  for(const event of events){
-    const {state}=typeof event.value==="string"?JSON.parse(event.value):event.value as {state:Shipping};
-    if(state.version>(latest.get(event.id)?.state.version??0)) latest.set(event.id,{...event,state});
-  }
-  const incidents=[...latest.values()].filter(x=>stopped(x.state)).map(x=>({id:x.id,label:x.label+" "+[x.state.issue,x.state.requested&&"住所変更",x.state.hold&&"保留"].filter(Boolean).join("・")}));
   return <main className="space-y-5">
     <h1 className="text-2xl font-bold">本部業務管理</h1>
     <div className="flex flex-wrap gap-x-5 text-blue-700 underline">

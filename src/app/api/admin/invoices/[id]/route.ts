@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { billingPeriodJst, hasPaymentMismatch } from "../billing";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
@@ -51,8 +52,7 @@ export async function GET(
       const orderIds = snapshotRows.map((r: { orderId: string }) => r.orderId);
       billableOrders = await db.select().from(schema.orders).where(inArray(schema.orders.id, orderIds));
     } else {
-      const periodStart = new Date(Date.UTC(invoice.year, invoice.month - 1, 1, -9));
-      const periodEnd = new Date(Date.UTC(invoice.year, invoice.month, 1, -9));
+      const { periodStart, periodEnd } = billingPeriodJst(invoice.year, invoice.month);
       const orders = await db
         .select()
         .from(schema.orders)
@@ -80,6 +80,9 @@ export async function GET(
 
     return NextResponse.json({
       ...invoice,
+      paymentMismatch: snapshotRows.length === billableOrders.length
+        ? hasPaymentMismatch(invoice.paymentStatus, billableOrders)
+        : null,
       member: member ?? null,
       orders: ordersWithItems,
     });
@@ -100,6 +103,7 @@ export async function PATCH(
   const body = await req.json().catch(() => null);
   const parsed = z
     .object({
+      expectedPaymentStatus: z.enum(["unpaid", "paid", "overdue"]).optional(),
       paymentStatus: z.enum(["unpaid", "paid", "overdue"]).optional(),
       note: z.string().max(500).optional(),
     })
@@ -121,10 +125,17 @@ export async function PATCH(
 
     if (!invoice) return NextResponse.json({ error: "請求書が見つかりません" }, { status: 404 });
 
-    await db
+    const [updated] = await db
       .update(schema.monthlyInvoices)
       .set(updates as Partial<typeof schema.monthlyInvoices.$inferInsert>)
-      .where(eq(schema.monthlyInvoices.id, (await params).id));
+      .where(and(
+        eq(schema.monthlyInvoices.id, invoice.id),
+        parsed.data.paymentStatus ? eq(schema.monthlyInvoices.paymentStatus, parsed.data.expectedPaymentStatus ?? invoice.paymentStatus) : undefined
+      ))
+      .returning({ id: schema.monthlyInvoices.id });
+    if (!updated) {
+      return NextResponse.json({ error: "請求書が変更されました。再読み込みしてください。" }, { status: 409 });
+    }
 
     if (invoice.paymentStatus !== "overdue" && parsed.data.paymentStatus === "overdue") {
       const overdueAlertsEnabled = await isFeatureEnabled(FEATURE_FLAGS.PAYMENT_OVERDUE_ALERTS).catch(() => false);

@@ -1,4 +1,4 @@
-import { ordersPaused } from "@/lib/order-maintenance";
+import { ordersPaused, pauseKey } from "@/lib/order-maintenance";
 import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
@@ -188,6 +188,11 @@ export async function POST(req: NextRequest) {
     const order = await run(async (tx) => {
       const previous = await replay(tx);
       if (previous) return previous;
+      // Share the maintenance lock while committing; pausing takes the exclusive lock.
+      if (process.env.APP_ENV === "staging") {
+        if (isPostgresRuntime()) await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${pauseKey}))`);
+        if (await ordersPaused(tx)) throw new Error("PAUSED");
+      }
       const [account] = await tx.select({ status: schema.members.status, rankId: schema.members.rankId })
         .from(schema.members).where(eq(schema.members.id, memberId));
       if (account?.status !== "approved") throw new Error("NOT_APPROVED");
@@ -196,8 +201,8 @@ export async function POST(req: NextRequest) {
         .where(and(eq(schema.shippingAddresses.id, shippingAddressId), eq(schema.shippingAddresses.memberId, memberId),
           isNull(schema.shippingAddresses.deletedAt)));
       if (!activeAddress) throw new Error("STALE_ADDRESS");
-      // Old clients without an operation ID retain the short-window guard.
-      if (!operationId) {
+      // A second device can generate another key for the same cart.
+      {
         const duplicateWindowStart = new Date(Date.now() - 10_000);
         const recentOrders = await tx
           .select({ id: schema.orders.id, orderNo: schema.orders.orderNo })
@@ -222,6 +227,7 @@ export async function POST(req: NextRequest) {
             .map((i: { productId: string; boxes: number }) => `${i.productId}:${i.boxes}`)
             .join(",");
           if (candidateSignature === itemSignature) {
+            if (operationId) throw new Error("DUPLICATE_CART");
             return { ...candidate, isDuplicate: true as const };
           }
         }
@@ -320,6 +326,8 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     if (e instanceof Error && e.message === "NOT_APPROVED") return forbidden();
     if (e instanceof Error && e.message === "RANK_CHANGED") return conflict("取引条件が変わりました。再読み込みしてください。");
+    if (e instanceof Error && e.message === "PAUSED") return conflict("新規受注は一時停止中です。");
+    if (e instanceof Error && e.message === "DUPLICATE_CART") return conflict("同じ内容の注文を受け付けた直後です。注文履歴を確認してください。");
     if (e instanceof Error && e.message === "KEY_CONFLICT") return conflict("受付済みの注文と内容が異なります。履歴をご確認ください。");
     if (e instanceof Error && e.message === "STALE_ADDRESS") return conflict("配送先が変更されました。選び直してください。");
     if (e instanceof Error && (e.message === "INSUFFICIENT_STOCK" || e.message === "INVENTORY_CONFLICT")) {

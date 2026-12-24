@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { billingPeriodJst } from "../../admin/invoices/billing";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
@@ -42,8 +43,7 @@ export async function GET(
       const orderIds = snapshotRows.map((r: { orderId: string }) => r.orderId);
       billableOrders = await db.select().from(schema.orders).where(inArray(schema.orders.id, orderIds));
     } else {
-      const periodStart = new Date(invoice.year, invoice.month - 1, 1);
-      const periodEnd = new Date(invoice.year, invoice.month, 1);
+      const { periodStart, periodEnd } = billingPeriodJst(invoice.year, invoice.month);
       const orders = await db
         .select()
         .from(schema.orders)

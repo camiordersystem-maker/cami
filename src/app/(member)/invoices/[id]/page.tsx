@@ -69,7 +69,7 @@ export default function MemberInvoiceDetailPage() {
   if (error) return <div className="text-center py-20 text-red-500">{error}</div>;
   if (!invoice) return <div className="text-center py-20 text-slate-400">請求書が見つかりません</div>;
 
-  const registrationNo = settings?.invoiceRegistrationNo || "T0000000000000";
+  const registrationNo = settings?.invoiceRegistrationNo || "未設定";
 
   return (
     <div>

@@ -3,7 +3,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
 import { eq, desc, and, gte, lt, inArray } from "drizzle-orm";
-import { invoiceTotals, isBillable } from "./billing";
+import { billingPeriodJst, invoiceTotals, isBillable } from "./billing";
 import { requireEditor } from "@/lib/admin-auth";
 import { generateInvoiceNo, lastDayOfMonth } from "@/lib/utils";
 import { withMemberLock } from "@/lib/orders/serialize";
@@ -70,8 +70,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "この月の請求書はすでに発行済みです" }, { status: 409 });
       }
 
-      const periodStart = new Date(Date.UTC(year, month - 1, 1, -9));
-      const periodEnd = new Date(Date.UTC(year, month, 1, -9));
+      const { periodStart, periodEnd } = billingPeriodJst(year, month);
 
       const orders = await tx
         .select()

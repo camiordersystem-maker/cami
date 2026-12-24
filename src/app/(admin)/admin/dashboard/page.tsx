@@ -10,12 +10,8 @@ import { isFeatureEnabled } from "@/lib/feature-flags";
 
 export const metadata = { title: "管理ダッシュボード" };
 
-function getMonthStart(monthsAgo: number) {
-  const d = new Date();
-  d.setDate(1);
-  d.setHours(0, 0, 0, 0);
-  d.setMonth(d.getMonth() - monthsAgo);
-  return d;
+function jstMonth(date: Date) {
+  return new Date(date.getTime() + 9 * 3600000).toISOString().slice(0, 7);
 }
 
 export default async function AdminDashboardPage() {
@@ -42,7 +38,7 @@ export default async function AdminDashboardPage() {
     .where(eq(schema.monthlyInvoices.paymentStatus, "unpaid"))
     .catch(() => [null]);
 
-  const paymentOverdueAlertsEnabled = await isFeatureEnabled(FEATURE_FLAGS.PAYMENT_OVERDUE_ALERTS).catch(() => false);
+  const paymentOverdueAlertsEnabled = await isFeatureEnabled(FEATURE_FLAGS.PAYMENT_OVERDUE_ALERTS).catch(() => null);
   const overdueInvoices = paymentOverdueAlertsEnabled
     ? await db
         .select({
@@ -60,33 +56,34 @@ export default async function AdminDashboardPage() {
             lt(schema.monthlyInvoices.paymentDueDate, new Date())
           )
         )
-        .catch(() => [])
+        .catch(() => null)
     : [];
 
   // Monthly sales for last 6 months
-  const sixMonthsAgo = getMonthStart(5);
+  const [year, month] = jstMonth(new Date()).split("-").map(Number);
+  const monthStart = (offset: number) => new Date(Date.UTC(year, month - 1 + offset, 1, -9));
   const monthlySalesRaw = await db
     .select({
       total: schema.orders.total,
-      createdAt: schema.orders.createdAt,
+      deliveredAt: schema.orders.deliveredAt,
     })
     .from(schema.orders)
+    .innerJoin(schema.members, eq(schema.orders.memberId, schema.members.id))
     .where(
       and(
-        gte(schema.orders.createdAt, sixMonthsAgo),
+        gte(schema.orders.deliveredAt, monthStart(-5)),
+        lt(schema.orders.deliveredAt, monthStart(1)),
         eq(schema.orders.status, "delivered")
       )
     );
 
   const monthlyMap: Record<string, number> = {};
   for (let i = 5; i >= 0; i--) {
-    const d = getMonthStart(i);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    monthlyMap[key] = 0;
+    monthlyMap[jstMonth(monthStart(-i))] = 0;
   }
   for (const row of monthlySalesRaw) {
-    const d = new Date(row.createdAt);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    if (!row.deliveredAt) continue;
+    const key = jstMonth(row.deliveredAt);
     if (key in monthlyMap) monthlyMap[key] += row.total;
   }
 
@@ -104,7 +101,7 @@ export default async function AdminDashboardPage() {
     .leftJoin(schema.members, eq(schema.orders.memberId, schema.members.id))
     .orderBy(desc(schema.orders.createdAt))
     .limit(8)
-    .catch(() => []);
+    .catch(() => null);
 
   const recentMembers = await db
     .select()
@@ -121,7 +118,7 @@ export default async function AdminDashboardPage() {
     .from(schema.inventory)
     .leftJoin(schema.products, eq(schema.inventory.productId, schema.products.id))
     .where(lte(schema.inventory.availableBoxes, INVENTORY_WARNING_THRESHOLD))
-    .catch(() => []);
+    .catch(() => null);
 
   const maxMonthly = Math.max(...Object.values(monthlyMap), 1);
 
@@ -158,7 +155,9 @@ export default async function AdminDashboardPage() {
       </div>
 
       {/* Unpaid invoices alert */}
-      {Number(unpaidInvoices?.value ?? 0) > 0 && (
+      {!unpaidInvoices ? (
+        <p role="alert" className="mb-6 text-sm text-amber-800">未収合計を取得できませんでした。</p>
+      ) : Number(unpaidInvoices.value ?? 0) > 0 && (
         <div className="mb-6 bg-amber-50 border border-amber-200 rounded-xl px-5 py-4 flex items-center justify-between">
           <div>
             <div className="font-semibold text-amber-800 text-sm">未払い請求書があります</div>
@@ -173,7 +172,9 @@ export default async function AdminDashboardPage() {
       )}
 
       {/* Payment overdue alert (feature flag: payment_overdue_alerts) */}
-      {paymentOverdueAlertsEnabled && overdueInvoices.length > 0 && (
+      {paymentOverdueAlertsEnabled === null || overdueInvoices === null ? (
+        <p role="alert" className="mb-6 text-sm text-amber-800">支払期限超過の有無を確認できませんでした。</p>
+      ) : overdueInvoices.length > 0 && (
         <div className="mb-6 bg-red-50 border border-red-200 rounded-xl p-5">
           <div className="flex items-center justify-between mb-3">
             <div className="font-semibold text-red-800 text-sm">⏰ 支払期限超過（{overdueInvoices.length}件）</div>
@@ -182,7 +183,7 @@ export default async function AdminDashboardPage() {
             </Link>
           </div>
           <div className="divide-y divide-red-100">
-            {overdueInvoices.map((inv: (typeof overdueInvoices)[0]) => (
+            {overdueInvoices.map((inv: (typeof overdueInvoices)[number]) => (
               <Link
                 key={inv.id}
                 href={`/admin/invoices/${inv.id}`}
@@ -199,7 +200,11 @@ export default async function AdminDashboardPage() {
       )}
 
       {/* Inventory Warnings */}
-      {inventoryWarnings.length > 0 ? (
+      {inventoryWarnings === null ? (
+        <p role="alert" className="mb-6 bg-amber-50 border border-amber-200 rounded-xl px-5 py-3 text-sm text-amber-900">
+          在庫警告：不明（取得失敗）。時間をおいて再読み込みしてください。
+        </p>
+      ) : inventoryWarnings.length > 0 ? (
         <div className="mb-6 bg-red-50 border border-red-200 rounded-xl p-5">
           <div className="flex items-center justify-between mb-3">
             <div className="font-semibold text-red-800 text-sm">⚠️ 在庫警告（{inventoryWarnings.length}件）</div>
@@ -208,7 +213,7 @@ export default async function AdminDashboardPage() {
             </Link>
           </div>
           <div className="divide-y divide-red-100">
-            {inventoryWarnings.map((item: (typeof inventoryWarnings)[0]) => (
+            {inventoryWarnings.map((item: (typeof inventoryWarnings)[number]) => (
               <div key={item.productId} className="py-2 flex items-center justify-between text-sm">
                 <span className="text-red-800 font-medium">{item.productName ?? item.productId}</span>
                 <span className={`font-bold ${item.availableBoxes === 0 ? "text-red-600" : "text-amber-600"}`}>
@@ -226,7 +231,7 @@ export default async function AdminDashboardPage() {
 
       {/* Monthly Sales Chart */}
       <div className="bg-white rounded-xl border border-slate-200 p-6 mb-8">
-        <h2 className="font-semibold text-slate-900 mb-6">月次売上（過去6ヶ月・配達完了分）</h2>
+        <h2 className="font-semibold text-slate-900 mb-6">月次売上（当月を含む6か月・配達完了月基準／JST）</h2>
         <div className="flex items-end gap-3 h-48">
           {Object.entries(monthlyMap).map(([key, val]) => {
             const [y, m] = key.split("-");
@@ -255,11 +260,13 @@ export default async function AdminDashboardPage() {
             <h2 className="font-semibold text-slate-900">最近の注文</h2>
             <Link href="/admin/orders" className="inline-flex min-h-11 items-center text-sm text-blue-600 hover:underline">すべて見る →</Link>
           </div>
-          {recentOrders.length === 0 ? (
+          {recentOrders === null ? (
+            <p role="alert" className="py-12 text-center text-amber-800 text-sm">最近の注文を取得できませんでした。</p>
+          ) : recentOrders.length === 0 ? (
             <div className="py-12 text-center text-slate-400 text-sm">注文がありません</div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {recentOrders.map((order: typeof recentOrders[0]) => (
+              {recentOrders.map((order: (typeof recentOrders)[number]) => (
                 <Link
                   key={order.id}
                   href={`/admin/orders/${order.id}`}

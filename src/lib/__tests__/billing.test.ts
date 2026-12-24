@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { invoiceTotals, isBillable } from "../../app/api/admin/invoices/billing";
+import { billingPeriodJst, hasPaymentMismatch, invoiceTotals, isBillable } from "../../app/api/admin/invoices/billing";
+
+test("JSTの12月は翌年1月1日午前0時を含まない", () => {
+  const { periodStart, periodEnd } = billingPeriodJst(2026, 12);
+  assert.equal(periodStart.toISOString(), "2026-11-30T15:00:00.000Z");
+  assert.equal(periodEnd.toISOString(), "2026-12-31T15:00:00.000Z");
+});
+
+test("入金済みかどうかの相違を双方向で検出し、対象なしは判定しない", () => {
+  const paid = { paymentStatus: "paid" };
+  const unpaid = { paymentStatus: "unpaid" };
+  assert.equal(hasPaymentMismatch("paid", [paid, unpaid]), true);
+  assert.equal(hasPaymentMismatch("unpaid", [paid]), true);
+  assert.equal(hasPaymentMismatch("overdue", [unpaid]), false);
+  assert.equal(hasPaymentMismatch("paid", []), null);
+});
 
 const order = {
   status: "confirmed", paymentStatus: "unpaid",

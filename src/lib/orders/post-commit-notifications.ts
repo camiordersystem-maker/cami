@@ -31,20 +31,32 @@ export async function sendOrderPostCommitNotifications(
   const notifyLine = deps.notifyLine ?? notifyNewOrder;
   const logger = deps.logger ?? console;
 
-  try {
-    await sendEmail(input.email);
-  } catch (error) {
-    logger.error("Order confirmation email failed:", error);
+  async function recordFailure(channel: "email" | "line", category: string) {
+    try {
+      await logger.error("order_notification_failed", {
+        orderId: input.line.orderId,
+        channel,
+        category,
+      });
+    } catch {
+      // Logging must not invalidate a committed order or block the next channel.
+    }
   }
 
   try {
-    await notifyLine(input.line);
-  } catch (error) {
-    logger.error("line_order_notification_unhandled", {
-      orderId: input.line.orderId,
-      orderNo: input.line.orderNo,
-      category: "unexpected",
-      error: error instanceof Error ? error.name : "UnknownError",
-    });
+    await sendEmail(input.email);
+  } catch {
+    await recordFailure("email", "unexpected");
+  }
+
+  try {
+    const result = await notifyLine(input.line);
+    if (result.status === "failed") {
+      await recordFailure("line", result.category);
+    } else if (result.status === "skipped" && result.reason === "missing_env") {
+      await recordFailure("line", "missing_env");
+    }
+  } catch {
+    await recordFailure("line", "unexpected");
   }
 }

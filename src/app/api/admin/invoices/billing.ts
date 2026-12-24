@@ -1,3 +1,16 @@
+export function billingPeriodJst(year: number, month: number) {
+  return {
+    periodStart: new Date(Date.UTC(year, month - 1, 1, -9)),
+    periodEnd: new Date(Date.UTC(year, month, 1, -9)),
+  };
+}
+
+// 旧請求の動的な内訳は発行時の注文を特定できないため判定しない。
+export function hasPaymentMismatch(paymentStatus: string, orders: Pick<Order, "paymentStatus">[]) {
+  if (!orders.length) return null;
+  return orders.some(order => (order.paymentStatus === "paid") !== (paymentStatus === "paid"));
+}
+
 type Order = {
   status: string;
   paymentStatus: string;
