@@ -1,4 +1,6 @@
 BEGIN;
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '15s';
 DO $$ BEGIN
  IF current_database() <> 'staging' AND current_database() !~ '^qa_[0-9]+$' THEN RAISE EXCEPTION 'wrong database'; END IF;
 END $$;
@@ -44,7 +46,7 @@ BEGIN
 END $$;
 DO $$ DECLARE t text;
 BEGIN
- FOR t IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> 'cami_freeze'
+ FOR t IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('cami_freeze','_extra_migrations')
  LOOP
  EXECUTE format('CREATE TRIGGER cami_freeze_write BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON public.%I FOR EACH STATEMENT EXECUTE FUNCTION public.check_cami_freeze()',t);
  END LOOP;

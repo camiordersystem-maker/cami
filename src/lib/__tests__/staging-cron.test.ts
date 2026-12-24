@@ -14,3 +14,18 @@ test("scheduled jobs are staging only",async()=>{
   for(const change of [{DATABASE_URL:"postgresql://other.invalid/staging"},{LINE_CHANNEL_ACCESS_TOKEN:""},{NEXT_PUBLIC_SITE_URL:"https://other.invalid"}])
     assert.throws(()=>canSchedule({...env,...change}),/STAGING_CRON_CONFIGURATION/);
 });
+
+test("staging deployment keeps the scheduler isolated and both external notifications off",async()=>{
+  const {readFileSync}=await import("node:fs");
+  const config=JSON.parse(readFileSync("wrangler.staging.json","utf8"));
+  assert.equal(config.name,"cami-order-system-staging");
+  assert.equal(config.account_id,"94e1c3350f8f37c6e0c5e14f39a3e4c5");
+  assert.equal(config.main,"scripts/staging-worker.mjs");
+  assert.deepEqual(config.triggers.crons,["17 * * * *"]);
+  assert.equal(config.vars.APP_ENV,"staging");
+  assert.equal(config.vars.NEXT_PUBLIC_SITE_URL,env.NEXT_PUBLIC_SITE_URL);
+  assert.equal(config.vars.CAMI_STAGING_OPS,"true");
+  assert.equal(config.vars.LINE_ORDER_NOTIFICATIONS_ENABLED,"false");
+  assert.equal(config.vars.LINE_SHIPPING_ALERTS_ENABLED,"false");
+  await scheduled(null,config.vars);
+});

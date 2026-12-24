@@ -1,0 +1,32 @@
+{
+  "name": "cami-order-system-staging",
+  "account_id": "94e1c3350f8f37c6e0c5e14f39a3e4c5",
+  "main": "scripts/staging-worker.mjs",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "vars": {
+    "RUNTIME_TARGET": "cloudflare-workers",
+    "APP_ENV": "staging",
+    "NEXT_PUBLIC_APP_ENV": "staging",
+    "NEXT_PUBLIC_SITE_URL": "https://cami-order-system-staging.cami-order-system.workers.dev",
+    "LINE_ORDER_NOTIFICATIONS_ENABLED": "false",
+    "LINE_SHIPPING_ALERTS_ENABLED": "false",
+    "CAMI_WRITE_FREEZE": "false",
+    "CAMI_STAGING_OPS": "true"
+  },
+  "triggers": {
+    "crons": [
+      "17 * * * *"
+    ]
+  }
+}
