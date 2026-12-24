@@ -3,7 +3,7 @@ import { billingPeriodJst, hasPaymentMismatch } from "../billing";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
-import { eq, and, gte, lt, inArray } from "drizzle-orm";
+import { eq, and, gte, lt, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { requireEditor } from "@/lib/admin-auth";
 import { isFeatureEnabled } from "@/lib/feature-flags";
@@ -106,8 +106,12 @@ export async function PATCH(
       expectedPaymentStatus: z.enum(["unpaid", "paid", "overdue"]).optional(),
       paymentStatus: z.enum(["unpaid", "paid", "overdue"]).optional(),
       note: z.string().max(500).optional(),
+      expectedNote: z.string().nullable().optional(),
     })
+    .strict()
     .refine(data => data.paymentStatus !== undefined || data.note !== undefined)
+    .refine(data => (data.paymentStatus !== undefined) === (data.expectedPaymentStatus !== undefined))
+    .refine(data => (data.note !== undefined) === (data.expectedNote !== undefined))
     .safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "入力内容を確認してください" }, { status: 400 });
@@ -130,7 +134,9 @@ export async function PATCH(
       .set(updates as Partial<typeof schema.monthlyInvoices.$inferInsert>)
       .where(and(
         eq(schema.monthlyInvoices.id, invoice.id),
-        parsed.data.paymentStatus ? eq(schema.monthlyInvoices.paymentStatus, parsed.data.expectedPaymentStatus ?? invoice.paymentStatus) : undefined
+        parsed.data.expectedPaymentStatus ? eq(schema.monthlyInvoices.paymentStatus, parsed.data.expectedPaymentStatus) : undefined,
+        parsed.data.expectedNote === undefined ? undefined : parsed.data.expectedNote === null
+          ? isNull(schema.monthlyInvoices.note) : eq(schema.monthlyInvoices.note, parsed.data.expectedNote)
       ))
       .returning({ id: schema.monthlyInvoices.id });
     if (!updated) {

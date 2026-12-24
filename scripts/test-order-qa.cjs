@@ -144,6 +144,16 @@ async function main(){
   };
   const cancel=row=>call(null,patch,{status:"cancelled",cancelReason:"demo"},row.id);
   assert.equal((await issue(b)).status,201);
+  const [bill]=await query("select id,note,payment_status from monthly_invoices where member_id=$1",[b.member_id]);
+  const correct=body=>call(null,api("admin/invoices/[id]").PATCH,body,bill.id);
+  assert.equal((await correct({paymentStatus:"paid"})).status,400);
+  assert.equal((await correct({total:0,note:"invalid",expectedNote:bill.note})).status,400);
+  const edits=await Promise.all(["A","B"].map(note=>correct({note,expectedNote:bill.note})));
+  assert.deepEqual(edits.map(r=>r.status).sort(),[200,409]);
+  assert.equal((await correct({paymentStatus:"paid",expectedPaymentStatus:bill.payment_status})).status,200);
+  assert.equal((await correct({paymentStatus:"unpaid",expectedPaymentStatus:"paid"})).status,200);
+  assert.equal((await correct({paymentStatus:"paid",expectedPaymentStatus:"paid"})).status,409);
+  console.log("PASS: invoice correction, concurrent notes, invalid amount and stale payment");
   assert.equal((await cancel(b)).status,409);
   assert.equal((await call(b.member_id,api("orders/[id]/cancel-request").POST,{},b.id)).status,409);
   const race=await Promise.all([issue(c),cancel(c)]);
@@ -183,7 +193,18 @@ async function main(){
   const memberView=await (await call(extra.shippingAddressId,shipping.GET,{},placed[0].id)).json();
   assert.equal(memberView.events,undefined);
   assert.equal(memberView.current.carrier,"ヤマト運輸");
-  const both=await Promise.all([send(7),cancel(placed[0])]);
+  let version=7;
+  for(const issue of ["紛失","誤配送","配送遅延","再配送","返品","交換"]){
+    assert.equal((await event(version,"incident",{issue,note:" "})).status,400);
+    assert.equal((await event(version,"incident",{issue},extra.shippingAddressId)).status,403);
+    assert.equal((await event(version++,"incident",{issue})).status,200);
+    assert.equal((await event(version,"incident",{issue})).status,409);
+    assert.equal((await send(version)).status,409);
+    assert.equal((await event(version++,"resolve")).status,200);
+    assert.equal((await event(version,"resolve")).status,409);
+  }
+  console.log("PASS: all seven incident categories, invalid reasons, role and shipping blocks");
+  const both=await Promise.all([send(version),cancel(placed[0])]);
   assert.equal(both.filter(r=>r.ok).length,1);
   const mismatch=await query(`select i.id from monthly_invoices i left join invoice_orders l on i.id=l.invoice_id
     left join orders o on o.id=l.order_id group by i.id having i.total is distinct from sum(o.total)`);

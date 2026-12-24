@@ -92,29 +92,38 @@ export default function AdminInvoiceDetailPage() {
     );
   }
 
-  async function load() {
-    const [invoiceRes, settingsRes] = await Promise.all([
-      fetch(`/api/admin/invoices/${id}`),
-      fetch("/api/admin/settings"),
-    ]);
-    if (invoiceRes.ok) setInvoice(await invoiceRes.json());
-    if (settingsRes.ok) setSettings(await settingsRes.json());
-    setLoading(false);
-  }
+  const [revision, setRevision] = useState(0);
+  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
-    async function loadInitial() {
-      const [invoiceRes, settingsRes] = await Promise.all([
-        fetch(`/api/admin/invoices/${id}`),
-        fetch("/api/admin/settings"),
-      ]);
-      if (invoiceRes.ok) setInvoice(await invoiceRes.json());
-      if (settingsRes.ok) setSettings(await settingsRes.json());
-      setLoading(false);
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+    async function refresh() {
+      try {
+        const [res, config] = await Promise.all([
+          fetch(`/api/admin/invoices/${id}`, { signal, cache: "no-store" }),
+          fetch("/api/admin/settings", { signal }),
+        ]);
+        if (!res.ok || res.redirected) throw new Error("invoice unavailable");
+        const data = await res.json();
+        const settings = config.ok ? await config.json() : null;
+        if (controller.signal.aborted) return;
+        if (data.id !== id) throw new Error("invoice mismatch");
+        setInvoice(data);
+        setSettings(settings);
+        setLoadError(false);
+      } catch {
+        if (!controller.signal.aborted) setLoadError(true);
+      } finally {
+        if (!controller.signal.aborted) {
+          setUpdating(false);
+          setLoading(false);
+        }
+      }
     }
-
-    void loadInitial();
-  }, [id]);
+    void refresh();
+    return () => controller.abort();
+  }, [id, revision]);
 
   async function updatePaymentStatus(status: string) {
     setUpdating(true);
@@ -125,11 +134,11 @@ export default function AdminInvoiceDetailPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ paymentStatus: status, expectedPaymentStatus: invoice?.paymentStatus }),
     }).catch(() => null);
-    setUpdating(false);
+    setRevision(n => n + 1);
     if (!res || res.redirected) { setMessage({text:"更新結果が不明です。再操作前に再読み込みしてください。",ok:false}); return; }
     if (res.ok) {
       setMessage({ text: "支払い状況を更新しました", ok: true });
-      load();
+
     } else {
       const d = await res.json().catch(() => ({}));
       setMessage({ text: apiErrorMessage(d, "処理を完了できませんでした。もう一度お試しください。"), ok: false });
@@ -137,6 +146,7 @@ export default function AdminInvoiceDetailPage() {
   }
 
   if (loading) return <div className="flex items-center justify-center h-64 text-slate-400 text-sm">読み込み中...</div>;
+  if (loadError) return <div role="alert">請求書の最新状態を取得できません。更新前に再読み込みしてください。<button className="ml-2 min-h-11 underline" onClick={() => { setLoading(true); setRevision(n => n + 1); }}>再読み込み</button></div>;
   if (!invoice) return <div className="text-center py-20 text-slate-400">請求書が見つかりません</div>;
 
   const registrationNo = settings?.invoiceRegistrationNo || "未設定";
@@ -179,8 +189,8 @@ export default function AdminInvoiceDetailPage() {
             <button
               key={s}
               onClick={() => updatePaymentStatus(s)}
-              disabled={updating || invoice.paymentStatus === s}
-              className={`px-4 py-2 rounded-lg text-sm font-medium border transition-colors disabled:opacity-50 ${
+              disabled={isViewer || updating || invoice.paymentStatus === s}
+              className={`min-h-11 px-4 py-2 rounded-lg text-sm font-medium border transition-colors disabled:opacity-50 ${
                 invoice.paymentStatus === s
                   ? "bg-slate-800 text-white border-slate-800"
                   : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
