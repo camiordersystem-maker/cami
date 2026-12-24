@@ -4,7 +4,8 @@ import { useSession, signOut } from "next-auth/react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { MobileDrawer } from "@/components/MobileDrawer";
+import { useCallback, useEffect, useState } from "react";
 import { getContextHelpHref } from "@/lib/manual-routes";
 
 const baseNavItems = [
@@ -36,6 +37,7 @@ export default function AdminLayout({
   const pathname = usePathname();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const dismissMenu = useCallback(() => setMobileMenuOpen(false), []);
   const contextHelpHref = getContextHelpHref("admin", pathname);
 
   const adminRole =
@@ -154,14 +156,7 @@ export default function AdminLayout({
 
       {/* Mobile drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden fixed inset-0 z-50">
-          <button
-            type="button"
-            aria-label="メニューを閉じる"
-            className="absolute inset-0 bg-black/40"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-
+        <MobileDrawer onDismiss={dismissMenu}>
           <aside
             id="admin-mobile-navigation"
             className="relative z-10 h-full w-72 max-w-[85vw] bg-slate-900 text-white flex flex-col shadow-xl"
@@ -191,13 +186,13 @@ export default function AdminLayout({
               </button>
             </div>
 
-            <nav className="flex-1 min-h-0 overflow-y-auto py-4 px-3">
+            <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-4 px-3">
               {navContent}
             </nav>
 
             {accountFooter}
           </aside>
-        </div>
+        </MobileDrawer>
       )}
 
 
