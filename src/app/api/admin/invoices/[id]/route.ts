@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { billingPeriodJst, hasPaymentMismatch } from "../billing";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
-import { eq, and, gte, lt, inArray } from "drizzle-orm";
+import { eq, and, gte, lt, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { requireEditor } from "@/lib/admin-auth";
 import { isFeatureEnabled } from "@/lib/feature-flags";
@@ -51,8 +52,7 @@ export async function GET(
       const orderIds = snapshotRows.map((r: { orderId: string }) => r.orderId);
       billableOrders = await db.select().from(schema.orders).where(inArray(schema.orders.id, orderIds));
     } else {
-      const periodStart = new Date(invoice.year, invoice.month - 1, 1);
-      const periodEnd = new Date(invoice.year, invoice.month, 1);
+      const { periodStart, periodEnd } = billingPeriodJst(invoice.year, invoice.month);
       const orders = await db
         .select()
         .from(schema.orders)
@@ -80,6 +80,9 @@ export async function GET(
 
     return NextResponse.json({
       ...invoice,
+      paymentMismatch: snapshotRows.length === billableOrders.length
+        ? hasPaymentMismatch(invoice.paymentStatus, billableOrders)
+        : null,
       member: member ?? null,
       orders: ordersWithItems,
     });
@@ -97,12 +100,18 @@ export async function PATCH(
   const authErr = requireEditor(session);
   if (authErr) return authErr;
 
-  const body = await req.json().catch(() => ({}));
+  const body = await req.json().catch(() => null);
   const parsed = z
     .object({
+      expectedPaymentStatus: z.enum(["unpaid", "paid", "overdue"]).optional(),
       paymentStatus: z.enum(["unpaid", "paid", "overdue"]).optional(),
       note: z.string().max(500).optional(),
+      expectedNote: z.string().nullable().optional(),
     })
+    .strict()
+    .refine(data => data.paymentStatus !== undefined || data.note !== undefined)
+    .refine(data => (data.paymentStatus !== undefined) === (data.expectedPaymentStatus !== undefined))
+    .refine(data => (data.note !== undefined) === (data.expectedNote !== undefined))
     .safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "入力内容を確認してください" }, { status: 400 });
@@ -120,17 +129,18 @@ export async function PATCH(
 
     if (!invoice) return NextResponse.json({ error: "請求書が見つかりません" }, { status: 404 });
 
-    await db
+    const [updated] = await db
       .update(schema.monthlyInvoices)
       .set(updates as Partial<typeof schema.monthlyInvoices.$inferInsert>)
-      .where(eq(schema.monthlyInvoices.id, (await params).id));
-
-    if (invoice.paymentStatus !== "paid" && parsed.data.paymentStatus === "paid") {
-      await db.insert(schema.notifications).values({
-        memberId: invoice.memberId,
-        type: "invoice_issued",
-        message: `請求書が発行されました（${invoice.invoiceNo}）`,
-      }).catch(() => {});
+      .where(and(
+        eq(schema.monthlyInvoices.id, invoice.id),
+        parsed.data.expectedPaymentStatus ? eq(schema.monthlyInvoices.paymentStatus, parsed.data.expectedPaymentStatus) : undefined,
+        parsed.data.expectedNote === undefined ? undefined : parsed.data.expectedNote === null
+          ? isNull(schema.monthlyInvoices.note) : eq(schema.monthlyInvoices.note, parsed.data.expectedNote)
+      ))
+      .returning({ id: schema.monthlyInvoices.id });
+    if (!updated) {
+      return NextResponse.json({ error: "請求書が変更されました。再読み込みしてください。" }, { status: 409 });
     }
 
     if (invoice.paymentStatus !== "overdue" && parsed.data.paymentStatus === "overdue") {

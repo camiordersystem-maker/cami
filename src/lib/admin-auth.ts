@@ -14,7 +14,7 @@ export function requireEditor(session: Session): NextResponse | null {
   const adminErr = requireAdmin(session);
   if (adminErr) return adminErr;
   const adminRole = (session!.user as { adminRole?: string }).adminRole;
-  if (adminRole === "viewer") {
+  if (adminRole !== "editor" && adminRole !== "superadmin") {
     return forbidden();
   }
   return null;

@@ -1,3 +1,4 @@
+import { ordersPaused } from "@/lib/order-maintenance";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
@@ -71,6 +72,16 @@ export default async function MemberDashboardPage() {
         <p className="text-slate-500 text-sm mt-1">Camiヘアオイル 受発注システム</p>
       </div>
 
+      {await ordersPaused() && <p role="alert" className="mb-4 border-l-4 border-amber-500 p-3">メンテナンス中です。新規注文のみ一時停止しています。注文履歴は確認できます。</p>}
+      {orderCount?.value === 0 && <section className="mb-6 space-y-2">
+        <h2 className="font-semibold">初めてのご注文</h2>
+        <nav className="flex flex-wrap gap-x-5 text-blue-700 underline">
+          <Link className="py-3" href="/terms">1. 約款の確認</Link>
+          <Link className="py-3" href="/addresses">2. 配送先の登録</Link>
+          <Link className="py-3" href="/products">3. 商品と箱数の選択</Link>
+          <Link className="py-3" href="/help/getting-started">操作ガイド</Link>
+        </nav>
+      </section>}
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
         <div className="bg-white rounded-xl border border-slate-200 p-5">
@@ -114,7 +125,7 @@ export default async function MemberDashboardPage() {
       <div className="bg-white rounded-xl border border-slate-200">
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
           <h2 className="font-semibold text-slate-900">最近の注文</h2>
-          <Link href="/orders" className="text-sm text-blue-600 hover:underline">
+          <Link href="/orders" className="inline-flex min-h-11 items-center text-sm text-blue-600 hover:underline">
             すべて見る →
           </Link>
         </div>
@@ -156,7 +167,7 @@ export default async function MemberDashboardPage() {
         <div className="mt-6 bg-white rounded-xl border border-slate-200">
           <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
             <h2 className="font-semibold text-slate-900">お知らせ</h2>
-            <Link href="/announcements" className="text-sm text-blue-600 hover:underline">すべて見る →</Link>
+            <Link href="/announcements" className="inline-flex min-h-11 items-center text-sm text-blue-600 hover:underline">すべて見る →</Link>
           </div>
           <div className="divide-y divide-slate-100">
             {latestAnnouncements.map((a: (typeof latestAnnouncements)[0]) => (

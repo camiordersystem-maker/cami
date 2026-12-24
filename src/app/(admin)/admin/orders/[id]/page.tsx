@@ -1,4 +1,5 @@
 "use client";
+import { ShippingPanel } from "@/components/ShippingPanel";
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
@@ -49,6 +50,7 @@ export default function AdminOrderDetailPage() {
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
+  const [trackingReason, setTrackingReason] = useState("");
   const [trackingInput, setTrackingInput] = useState("");
   const [cancelReasonInput, setCancelReasonInput] = useState("");
   const [showCancelForm, setShowCancelForm] = useState(false);
@@ -56,68 +58,70 @@ export default function AdminOrderDetailPage() {
   const { confirmAsync, ConfirmDialog } = useConfirm();
   const { isViewer } = useAdminRole();
 
-  async function handleCancelApprove() {
-    if (!(await confirmAsync("キャンセルを承認しますか？在庫が戻されます。"))) return;
+  const [shippingVersion,setShippingVersion] = useState(0);
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    let active = true;
+    async function read() {
+      try {
+        const res = await fetch(`/api/admin/orders/${id}`, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        if (!active) return;
+        setOrder(data);
+        setTrackingInput(data.trackingNumber ?? "");
+        setTrackingReason("");
+      } catch {
+        if (active) setOrder(null);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void read();
+    return () => { active = false; };
+  }, [id, refresh]);
+
+  async function mutate(path: string, options: RequestInit, success: string) {
     setUpdating(true);
     setMessage(null);
-    const res = await fetch(`/api/admin/orders/${id}/cancel-approve`, { method: "POST" });
-    const data = await res.json().catch(() => ({}));
-    setUpdating(false);
-    if (res.ok) { setMessage({ text: "キャンセルを承認しました", ok: true }); load(); }
-    else setMessage({ text: apiErrorMessage(data, "エラーが発生しました"), ok: false });
+    try {
+      const res = await fetch(`/api/admin/orders/${id}${path}`, { ...options, signal: AbortSignal.timeout(15000) });
+      if (res.status >= 500 || res.redirected) throw new Error();
+      const data = await res.json();
+      if (!res.ok) {
+        setMessage({ text: apiErrorMessage(data, "処理できませんでした。最新の状態を確認してください。"), ok: false });
+        return;
+      }
+      setMessage({ text: success, ok: true });
+      setLoading(true);
+      setRefresh(n => n + 1);
+    } catch {
+      setOrder(null);
+    } finally {
+      setUpdating(false);
+    }
+  }
+
+  async function handleCancelApprove() {
+    if (await confirmAsync("キャンセルを承認しますか？在庫が戻されます。"))
+      await mutate("/cancel-approve", { method: "POST" }, "キャンセルを承認しました");
   }
 
   async function handleCancelReject() {
-    if (!(await confirmAsync("キャンセル申込を拒否しますか？注文は元のステータスに戻ります。"))) return;
-    setUpdating(true);
-    setMessage(null);
-    const res = await fetch(`/api/admin/orders/${id}/cancel-reject`, { method: "POST" });
-    const data = await res.json().catch(() => ({}));
-    setUpdating(false);
-    if (res.ok) { setMessage({ text: "キャンセル申込を拒否しました", ok: true }); load(); }
-    else setMessage({ text: apiErrorMessage(data, "エラーが発生しました"), ok: false });
+    if (await confirmAsync("キャンセル申込を拒否しますか？注文は元のステータスに戻ります。"))
+      await mutate("/cancel-reject", { method: "POST" }, "キャンセル申込を拒否しました");
   }
-
-  async function load() {
-    const res = await fetch(`/api/admin/orders/${id}`);
-    if (res.ok) {
-      const data = await res.json();
-      setOrder(data);
-      setTrackingInput(data.trackingNumber ?? "");
-    }
-    setLoading(false);
-  }
-
-  useEffect(() => {
-    async function loadInitial() {
-      const res = await fetch(`/api/admin/orders/${id}`);
-      if (res.ok) {
-        const data = await res.json();
-        setOrder(data);
-        setTrackingInput(data.trackingNumber ?? "");
-      }
-      setLoading(false);
-    }
-
-    void loadInitial();
-  }, [id]);
 
   async function patch(body: Record<string, unknown>) {
-    setUpdating(true);
-    setMessage(null);
-    const res = await fetch(`/api/admin/orders/${id}`, {
+    if (typeof body.trackingNumber === "string" && order?.trackingNumber && body.trackingNumber.trim() !== order.trackingNumber) {
+      if (!trackingReason.trim()) { setMessage({ text: "訂正理由を入力してください", ok: false }); return; }
+      body.trackingReason = trackingReason.trim();
+    }
+    await mutate("", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json().catch(() => ({}));
-    setUpdating(false);
-    if (res.ok) {
-      setMessage({ text: "更新しました", ok: true });
-      load();
-    } else {
-      setMessage({ text: apiErrorMessage(data, "エラーが発生しました"), ok: false });
-    }
+      body: JSON.stringify({ ...body, shippingVersion }),
+    }, "更新しました");
   }
 
   async function updateStatus(nextStatus: string) {
@@ -147,7 +151,10 @@ export default function AdminOrderDetailPage() {
   }
 
   if (loading) return <div className="flex items-center justify-center h-64 text-slate-400 text-sm">読み込み中...</div>;
-  if (!order) return <div className="text-slate-400 text-sm py-10 text-center">注文が見つかりません</div>;
+  if (!order) return <div role="alert" className="py-10 text-center">
+    注文の状態を確認できません。再処理せず、最新の状態を確認してください。
+    <button className="block mx-auto min-h-11 text-blue-700 underline" onClick={() => { setLoading(true); setRefresh(n => n + 1); }}>注文を再取得</button>
+  </div>;
 
   const transitions = TRANSITIONS[order.status] ?? [];
   const taxRate = typeof order.taxRate === "string" ? parseFloat(order.taxRate) : (order.taxRate ?? 0);
@@ -157,16 +164,16 @@ export default function AdminOrderDetailPage() {
     <div>
       {ConfirmDialog}
       <div className="mb-6 flex items-center gap-3">
-        <Link href="/admin/orders" className="text-slate-500 hover:text-slate-700 text-sm">← 注文一覧</Link>
+        <Link href="/admin/orders" className="inline-flex min-h-11 items-center text-slate-500 hover:text-slate-700 text-sm">← 注文一覧</Link>
         <span className="text-slate-300">/</span>
         <span className="text-sm text-slate-700 font-medium">{order.orderNo}</span>
         <div className="ml-auto flex items-center gap-3">
-          <Link href={`/admin/audit-logs?targetType=order&targetId=${order.id}`} className="text-xs text-slate-400 hover:text-slate-600 hover:underline">
+          <Link href={`/admin/audit-logs?targetType=order&targetId=${order.id}`} className="inline-flex min-h-11 items-center text-xs text-slate-400 hover:text-slate-600 hover:underline">
             変更履歴を見る
           </Link>
           <Link
             href={`/admin/orders/${order.id}/delivery-note`}
-            className="text-sm text-slate-600 border border-slate-300 bg-white hover:bg-slate-50 px-3 py-1.5 rounded-lg transition-colors"
+            className="inline-flex min-h-11 items-center text-sm text-slate-600 border border-slate-300 bg-white hover:bg-slate-50 px-3 py-1.5 rounded-lg transition-colors"
           >
             納品書を印刷
           </Link>
@@ -215,6 +222,9 @@ export default function AdminOrderDetailPage() {
       )}
 
       {/* Cancel requested action panel */}
+      {["pending","confirmed","shipped","delivered"].includes(order.status) &&
+        <ShippingPanel key={id} id={id} status={order.status} number={order.trackingNumber} admin viewer={isViewer} onVersion={setShippingVersion} />}
+
       {order.status === "cancel_requested" && !isViewer && (
         <div className="bg-red-50 border border-red-200 rounded-xl p-5 mb-6">
           <p className="text-sm font-semibold text-red-800 mb-1">キャンセル申込があります</p>
@@ -251,20 +261,25 @@ export default function AdminOrderDetailPage() {
       {transitions.length > 0 && !isViewer && (
         <div className="bg-white rounded-xl border border-slate-200 p-5 mb-6">
           <h2 className="font-semibold text-slate-900 mb-4 text-sm">ステータス操作</h2>
-          {order.status === "confirmed" && (
+          {(order.status === "confirmed" || order.status === "shipped") && (
             <div className="mb-4">
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">追跡番号（任意）</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">追跡番号（発送時必須）</label>
               <div className="flex gap-2">
                 <input
+                  aria-label="追跡番号" maxLength={100}
                   value={trackingInput}
                   onChange={(e) => setTrackingInput(e.target.value)}
                   placeholder="例：123456789012"
-                  className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="min-w-0 flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
-                <button onClick={() => patch({ trackingNumber: trackingInput })} disabled={updating} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm font-medium text-slate-700">
+                <button onClick={() => patch({ trackingNumber: trackingInput })} disabled={updating || !trackingInput.trim()} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm font-medium text-slate-700">
                   保存
                 </button>
               </div>
+              {order.trackingNumber && trackingInput.trim() !== order.trackingNumber && (
+                <input aria-label="訂正理由" placeholder="訂正理由（必須）" maxLength={200} value={trackingReason}
+                  onChange={e => setTrackingReason(e.target.value)} className="mt-2 min-h-11 w-full rounded-lg border px-3" />
+              )}
             </div>
           )}
           <div className="flex flex-wrap gap-3">

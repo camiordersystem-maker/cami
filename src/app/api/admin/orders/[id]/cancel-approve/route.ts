@@ -2,10 +2,11 @@ import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { changeInventory } from "@/lib/inventory";
 import { requireEditor } from "@/lib/admin-auth";
 import { conflict, internalError, notFound, ok } from "@/lib/api-response";
-import { isPostgresRuntime } from "@/lib/env";
+import { withMemberLock, assertCancellable, billedMessage } from "@/lib/orders/serialize";
 
 export async function POST(
   _req: NextRequest,
@@ -29,11 +30,8 @@ export async function POST(
   }
 
   try {
-    const run = isPostgresRuntime()
-      ? <T>(fn: (tx: typeof db) => Promise<T>) => db.transaction(fn)
-      : <T>(fn: (tx: typeof db) => Promise<T>) => fn(db);
-
-    await run(async (tx) => {
+    await withMemberLock(order.memberId, async (tx) => {
+      await assertCancellable(tx, order.id);
       const items = await tx
         .select({ productId: schema.orderItems.productId, boxes: schema.orderItems.boxes })
         .from(schema.orderItems)
@@ -53,26 +51,14 @@ export async function POST(
       if (updated.length === 0) throw new Error("ORDER_UPDATE_CONFLICT");
 
       for (const item of items) {
-        const [currentInventory] = await tx
-          .select({ availableBoxes: schema.inventory.availableBoxes })
-          .from(schema.inventory)
-          .where(eq(schema.inventory.productId, item.productId));
-        if (!currentInventory) throw new Error("INVENTORY_NOT_FOUND");
-        await tx
-          .update(schema.inventory)
-          .set({
-            availableBoxes: sql`${schema.inventory.availableBoxes} + ${item.boxes}`,
-            updatedAt: new Date(),
-            updatedBy: session!.user.id,
-          })
-          .where(eq(schema.inventory.productId, item.productId));
+        const stock = await changeInventory(tx, item.productId, item.boxes, session!.user.id);
         await tx.insert(schema.inventoryMovements).values({
           productId: item.productId,
           orderId: order.id,
           movementType: "cancellation_return",
           quantityDelta: item.boxes,
-          quantityBefore: currentInventory.availableBoxes,
-          quantityAfter: currentInventory.availableBoxes + item.boxes,
+          quantityBefore: stock.before,
+          quantityAfter: stock.after,
           reason: "キャンセル承認",
           actorId: session!.user.id,
           actorRole: "admin",
@@ -101,6 +87,7 @@ export async function POST(
 
     return ok({ id: order.id });
   } catch (e) {
+    if (e instanceof Error && e.message === "BILLED") return conflict(billedMessage);
     console.error("cancel approve error:", e);
     if (e instanceof Error && e.message === "ORDER_UPDATE_CONFLICT") {
       return conflict("注文状態が他の操作で変更されました。再読み込みしてください。");

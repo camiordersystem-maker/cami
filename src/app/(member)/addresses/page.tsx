@@ -16,6 +16,8 @@ type Address = {
 };
 
 export default function AddressesPage() {
+  const [editing, setEditing] = useState<Address | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -25,9 +27,12 @@ export default function AddressesPage() {
   const { confirmAsync, ConfirmDialog } = useConfirm();
 
   async function load() {
-    const res = await fetch("/api/addresses");
-    if (res.ok) setAddresses(await res.json());
-    setLoading(false);
+    try {
+      const res = await fetch("/api/addresses", { signal: AbortSignal.timeout(15000) });
+      if (!res.ok) throw new Error();
+      setAddresses(await res.json());
+      setLoadFailed(false);
+    } catch { setLoadFailed(true); } finally { setLoading(false); }
   }
 
   useEffect(() => { load(); }, []);
@@ -39,6 +44,7 @@ export default function AddressesPage() {
     setMessage("");
     const fd = new FormData(e.currentTarget);
     const body = {
+      replaceId: editing?.id,
       label: fd.get("label"),
       recipientName: fd.get("recipientName"),
       postalCode: fd.get("postalCode"),
@@ -57,22 +63,23 @@ export default function AddressesPage() {
       setSaving(false);
       if (res.ok) {
         setShowForm(false);
-        setMessage("配送先を登録しました");
+        setMessage(editing ? "配送先を更新しました。受付済みの注文には反映されません。" : "配送先を登録しました");
+        setEditing(null);
         load();
       } else {
         const d = await res.json().catch(() => ({}));
-        setError((d as { error?: string }).error ?? "エラーが発生しました");
+        setError((d as { error?: string }).error ?? "処理を完了できませんでした。もう一度お試しください。");
       }
     } catch {
       setSaving(false);
-      setError("ネットワークエラーが発生しました。再度お試しください。");
+      setError("通信に失敗しました。通信環境をご確認のうえ、もう一度お試しください。");
     }
   }
 
   async function handleDelete(id: string) {
     if (!(await confirmAsync("この配送先を削除しますか？"))) return;
     try {
-      await fetch(`/api/addresses/${id}`, { method: "DELETE" });
+      if (!(await fetch(`/api/addresses/${id}`, { method: "DELETE" })).ok) throw new Error();
       setMessage("配送先を削除しました");
       load();
     } catch {
@@ -87,6 +94,7 @@ export default function AddressesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isDefault: true }),
       });
+      if (!res.ok) throw new Error();
       if (res.ok) {
         setMessage("デフォルトの配送先を変更しました");
         load();
@@ -105,13 +113,14 @@ export default function AddressesPage() {
           <p className="text-slate-500 text-sm mt-1">注文時の配送先を管理します</p>
         </div>
         <button
-          onClick={() => { setShowForm(!showForm); setError(""); setMessage(""); }}
-          className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+          onClick={() => { setEditing(null); setShowForm(true); setError(""); setMessage(""); }}
+          className="min-h-11 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors"
         >
           + 配送先を追加
         </button>
       </div>
 
+      {!showForm && error && <p role="alert">{error}</p>}
       {message && (
         <div className="mb-4 px-4 py-3 rounded-xl text-sm border bg-green-50 border-green-200 text-green-700">
           {message}
@@ -121,8 +130,9 @@ export default function AddressesPage() {
       {/* Add Form */}
       {showForm && (
         <div className="bg-white rounded-xl border border-slate-200 p-6 mb-6">
-          <h2 className="font-semibold text-slate-900 mb-4">新規配送先</h2>
-          <form onSubmit={handleSubmit} className="grid grid-cols-2 gap-4">
+          <h2 className="font-semibold text-slate-900 mb-4">{editing ? "配送先を編集" : "新規配送先"}</h2>
+          {editing && <p className="mb-4 text-sm">次回以降の注文に適用します。受付済みの注文の変更は本部へご連絡ください。</p>}
+          <form key={editing?.id ?? "new"} onSubmit={handleSubmit} className="grid grid-cols-2 gap-4">
             {[
               { name: "label", label: "ラベル（例：本店）", required: true, colSpan: 1 },
               { name: "recipientName", label: "受取人名", required: true, colSpan: 1 },
@@ -133,10 +143,12 @@ export default function AddressesPage() {
               { name: "phone", label: "電話番号", required: true, colSpan: 1, placeholder: "03-1234-5678" },
             ].map((f) => (
               <div key={f.name} className={f.colSpan === 2 ? "col-span-2" : ""}>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
+                <label htmlFor={f.name} className="block text-xs font-medium text-slate-700 mb-1">
                   {f.label}{f.required && <span className="text-red-500 ml-0.5">*</span>}
                 </label>
                 <input
+                  id={f.name}
+                  defaultValue={String(editing?.[f.name as keyof Address] ?? "")}
                   name={f.name}
                   required={f.required}
                   placeholder={(f as { placeholder?: string }).placeholder}
@@ -145,7 +157,7 @@ export default function AddressesPage() {
               </div>
             ))}
             <div className="col-span-2 flex items-center gap-2">
-              <input type="checkbox" name="isDefault" id="isDefault" className="rounded" />
+              <input type="checkbox" defaultChecked={editing?.isDefault} name="isDefault" id="isDefault" className="rounded" />
               <label htmlFor="isDefault" className="text-sm text-slate-700">デフォルトの配送先に設定する</label>
             </div>
             {error && (
@@ -155,14 +167,14 @@ export default function AddressesPage() {
               <button
                 type="submit"
                 disabled={saving}
-                className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+                className="min-h-11 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
               >
                 {saving ? "保存中..." : "保存する"}
               </button>
               <button
                 type="button"
                 onClick={() => { setShowForm(false); setError(""); }}
-                className="text-slate-600 hover:text-slate-800 px-4 py-2 text-sm"
+                className="min-h-11 text-slate-600 hover:text-slate-800 px-4 py-2 text-sm"
               >
                 キャンセル
               </button>
@@ -172,7 +184,7 @@ export default function AddressesPage() {
       )}
 
       {/* Address List */}
-      {loading ? (
+      {loadFailed ? <button onClick={load} role="alert">配送先の取得に失敗しました。再取得</button> : loading ? (
         <div className="text-slate-400 text-sm py-10 text-center">読み込み中...</div>
       ) : addresses.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 py-16 text-center">
@@ -204,18 +216,20 @@ export default function AddressesPage() {
                 {addr.address2 && <div>{addr.address2}</div>}
                 <div className="text-slate-500">{addr.phone}</div>
               </div>
-              <div className="mt-4 flex gap-3">
+              <div className="mt-4 flex flex-wrap gap-3">
+                <button className="min-h-11 px-3 text-sm text-blue-700" disabled={saving}
+                  onClick={() => { setEditing(addr); setShowForm(true); setError(""); setMessage(""); window.scrollTo(0, 0); }}>編集</button>
                 {!addr.isDefault && (
                   <button
                     onClick={() => handleSetDefault(addr.id)}
-                    className="text-xs text-blue-600 hover:underline"
+                    className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-3 text-xs text-blue-600 hover:underline"
                   >
                     デフォルトに設定
                   </button>
                 )}
                 <button
                   onClick={() => handleDelete(addr.id)}
-                  className="text-xs text-red-500 hover:underline"
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-3 text-xs text-red-500 hover:underline"
                 >
                   削除
                 </button>

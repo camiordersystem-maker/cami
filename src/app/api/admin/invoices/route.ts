@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
-import { eq, desc, and, gte, lt } from "drizzle-orm";
+import { eq, desc, and, gte, lt, inArray } from "drizzle-orm";
+import { billingPeriodJst, invoiceTotals, isBillable } from "./billing";
 import { requireEditor } from "@/lib/admin-auth";
 import { generateInvoiceNo, lastDayOfMonth } from "@/lib/utils";
-import { isPostgresRuntime } from "@/lib/env";
+import { withMemberLock } from "@/lib/orders/serialize";
 
 export async function GET() {
   const session = await auth();
@@ -46,77 +47,83 @@ export async function POST(req: NextRequest) {
   if (authErr) return authErr;
 
   const body = await req.json().catch(() => null) as { memberId: string; year: number; month: number; note?: string } | null;
-  if (!body?.memberId || !body.year || !body.month) {
+  if (!body?.memberId || !Number.isInteger(body.year) || body.year < 2000 || body.year > 9999 || !Number.isInteger(body.month) || body.month < 1 || body.month > 12) {
     return NextResponse.json({ error: "memberId・year・month は必須です" }, { status: 400 });
   }
 
   const { memberId, year, month, note } = body;
 
   try {
-    const [existing] = await db
-      .select()
-      .from(schema.monthlyInvoices)
-      .where(
-        and(
-          eq(schema.monthlyInvoices.memberId, memberId),
-          eq(schema.monthlyInvoices.year, year),
-          eq(schema.monthlyInvoices.month, month)
-        )
-      );
-
-    if (existing) {
-      return NextResponse.json({ error: "この月の請求書はすでに発行済みです" }, { status: 409 });
-    }
-
-    const periodStart = new Date(year, month - 1, 1);
-    const periodEnd = new Date(year, month, 1);
-
-    const orders = await db
-      .select()
-      .from(schema.orders)
-      .where(
-        and(
-          eq(schema.orders.memberId, memberId),
-          gte(schema.orders.createdAt, periodStart),
-          lt(schema.orders.createdAt, periodEnd)
-        )
-      );
-
-    const billableOrders = orders.filter((o: typeof orders[0]) =>
-      ["confirmed", "shipped", "delivered"].includes(o.status)
-    );
-
-    if (billableOrders.length === 0) {
-      return NextResponse.json({ error: "この月に請求対象の注文がありません" }, { status: 400 });
-    }
-
-    const subtotal = billableOrders.reduce((s: number, o: typeof billableOrders[0]) => s + o.subtotal, 0);
-    const taxAmount = billableOrders.reduce((s: number, o: typeof billableOrders[0]) => s + o.taxAmount, 0);
-    const total = subtotal + taxAmount;
-
-    const paymentDueDate = lastDayOfMonth(
-      month === 12 ? year + 1 : year,
-      month === 12 ? 1 : month + 1
-    );
-
-    // invoiceNo has a unique constraint; retry generation if the random
-    // suffix collides with an existing invoice in the same month.
-    let invoiceNo = generateInvoiceNo(year, month);
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const [dup] = await db
-        .select({ id: schema.monthlyInvoices.id })
+    return await withMemberLock(memberId, async (tx) => {
+      const [existing] = await tx
+        .select()
         .from(schema.monthlyInvoices)
-        .where(eq(schema.monthlyInvoices.invoiceNo, invoiceNo))
+        .where(
+          and(
+            eq(schema.monthlyInvoices.memberId, memberId),
+            eq(schema.monthlyInvoices.year, year),
+            eq(schema.monthlyInvoices.month, month)
+          )
+        );
+
+      if (existing) {
+        return NextResponse.json({ error: "この月の請求書はすでに発行済みです" }, { status: 409 });
+      }
+
+      const { periodStart, periodEnd } = billingPeriodJst(year, month);
+
+      const orders = await tx
+        .select()
+        .from(schema.orders)
+        .where(
+          and(
+            eq(schema.orders.memberId, memberId),
+            gte(schema.orders.createdAt, periodStart),
+            lt(schema.orders.createdAt, periodEnd)
+          )
+        );
+
+      if (orders.some((o: typeof orders[0]) => ["pending", "cancel_requested"].includes(o.status))) {
+        return NextResponse.json({ error: "未確認またはキャンセル申込中の注文を処理してから発行してください。" }, { status: 409 });
+      }
+      const billableOrders = orders.filter(isBillable);
+
+      if (billableOrders.length === 0) {
+        return NextResponse.json({ error: "この月に請求対象の注文がありません" }, { status: 400 });
+      }
+
+      const [billed] = await tx.select({ id: schema.invoiceOrders.invoiceId })
+        .from(schema.invoiceOrders)
+        .where(inArray(schema.invoiceOrders.orderId, billableOrders.map((o: typeof orders[0]) => o.id)))
         .limit(1);
-      if (!dup) break;
-      invoiceNo = generateInvoiceNo(year, month);
-    }
+      if (billed) {
+        return NextResponse.json({ error: "別の請求書に含まれる注文があります。請求履歴を確認してください。" }, { status: 409 });
+      }
 
-    const run = isPostgresRuntime()
-      ? <T>(fn: (tx: typeof db) => Promise<T>) => db.transaction(fn)
-      : <T>(fn: (tx: typeof db) => Promise<T>) => fn(db);
+      const totals = invoiceTotals(billableOrders);
+      if (!totals) {
+        return NextResponse.json({ error: "注文金額の不整合または請求額の上限超過です。注文内訳を確認してください。" }, { status: 422 });
+      }
+      const { subtotal, taxAmount, total } = totals;
 
-    const invoice = await run(async (tx) => {
+      const paymentDueDate = lastDayOfMonth(
+        month === 12 ? year + 1 : year,
+        month === 12 ? 1 : month + 1
+      );
+
+      // invoiceNo has a unique constraint; retry generation if the random
+      // suffix collides with an existing invoice in the same month.
+      let invoiceNo = generateInvoiceNo(year, month);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const [dup] = await tx
+          .select({ id: schema.monthlyInvoices.id })
+          .from(schema.monthlyInvoices)
+          .where(eq(schema.monthlyInvoices.invoiceNo, invoiceNo))
+          .limit(1);
+        if (!dup) break;
+        invoiceNo = generateInvoiceNo(year, month);
+      }
+
       const [created] = await tx
         .insert(schema.monthlyInvoices)
         .values({
@@ -139,10 +146,8 @@ export async function POST(req: NextRequest) {
         billableOrders.map((o: typeof billableOrders[0]) => ({ invoiceId: created.id, orderId: o.id }))
       );
 
-      return created;
+      return NextResponse.json(created, { status: 201 });
     });
-
-    return NextResponse.json(invoice, { status: 201 });
   } catch (e) {
     console.error("invoice POST error:", e);
     return NextResponse.json({ error: "請求書の作成に失敗しました" }, { status: 500 });

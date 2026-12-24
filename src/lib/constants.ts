@@ -39,6 +39,7 @@ export const FEATURE_FLAG_DEFINITIONS: Array<{ key: FeatureFlagKey; label: strin
 // 新しい書込操作を追加したら、必ずここにもラベルを追加すること。
 export const AUDIT_ACTION_LABEL: Record<string, string> = {
   create_order: "注文作成",
+  shipping_event: "配送対応",
   update_order: "注文更新",
   cancel_request: "キャンセル申込",
   cancel_approve: "キャンセル承認",

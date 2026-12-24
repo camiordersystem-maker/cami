@@ -59,7 +59,7 @@ export default function AdminAuditLogsPage() {
   const to = searchParams.get("to") ?? "";
   const page = parseInt(searchParams.get("page") ?? "1", 10) || 1;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal: AbortSignal) => {
     setLoading(true);
     setError("");
     const params = new URLSearchParams();
@@ -71,19 +71,34 @@ export default function AdminAuditLogsPage() {
     if (to) params.set("to", to);
     params.set("page", String(page));
 
-    const res = await fetch(`/api/admin/audit-logs?${params.toString()}`);
-    const json = await res.json().catch(() => null);
-    if (res.ok) {
+    const timer = AbortSignal.timeout(20000);
+    try {
+      const res = await fetch(`/api/admin/audit-logs?${params.toString()}`, {
+        signal: AbortSignal.any([signal, timer]),
+      });
+      const json = await res.json().catch(() => null);
+      if (signal.aborted) return;
+      if (!res.ok) throw new Error(apiErrorMessage(json, "監査ログの取得に失敗しました"));
       const data = apiData<{ items: AuditLogItem[]; hasMore: boolean }>(json);
+      if (!Array.isArray(data?.items)) throw new Error("監査ログの形式が不正です");
       setItems(data.items);
       setHasMore(data.hasMore);
-    } else {
-      setError(apiErrorMessage(json, "監査ログの取得に失敗しました"));
+    } catch {
+      if (signal.aborted) return;
+      setItems([]);
+      setHasMore(false);
+      setError(timer.aborted ? "取得に時間がかかっています。" : "監査ログを取得できませんでした。");
+    } finally {
+      if (!signal.aborted) setLoading(false);
     }
-    setLoading(false);
   }, [actorRole, action, targetType, targetId, from, to, page]);
 
-  useEffect(() => { load(); }, [load]);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load, retry]);
 
   function updateFilter(overrides: Record<string, string>) {
     const params = new URLSearchParams();
@@ -102,7 +117,8 @@ export default function AdminAuditLogsPage() {
   if (myAdminRole !== "superadmin") {
     return (
       <div className="py-20 text-center text-slate-500">
-        この画面はスーパー管理者のみアクセスできます
+        <h1 className="text-xl font-bold text-slate-900">監査ログ</h1>
+        <p className="mt-3 text-sm text-slate-500">この画面はスーパー管理者のみアクセスできます</p>
       </div>
     );
   }
@@ -120,6 +136,7 @@ export default function AdminAuditLogsPage() {
         <div className="flex flex-col gap-1">
           <label className="text-xs font-medium text-slate-500">実行者</label>
           <select
+            aria-label="実行者"
             value={actorRole}
             onChange={(e) => updateFilter({ actorRole: e.target.value })}
             className="text-sm border border-slate-300 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -133,6 +150,7 @@ export default function AdminAuditLogsPage() {
         <div className="flex flex-col gap-1">
           <label className="text-xs font-medium text-slate-500">操作の種類</label>
           <select
+            aria-label="操作の種類"
             value={action}
             onChange={(e) => updateFilter({ action: e.target.value })}
             className="text-sm border border-slate-300 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -147,6 +165,7 @@ export default function AdminAuditLogsPage() {
         <div className="flex flex-col gap-1">
           <label className="text-xs font-medium text-slate-500">対象の種類</label>
           <select
+            aria-label="対象の種類"
             value={targetType}
             onChange={(e) => updateFilter({ targetType: e.target.value })}
             className="text-sm border border-slate-300 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -161,6 +180,7 @@ export default function AdminAuditLogsPage() {
         <div className="flex flex-col gap-1">
           <label className="text-xs font-medium text-slate-500">対象ID</label>
           <input
+            aria-label="対象ID"
             type="text"
             defaultValue={targetId}
             onBlur={(e) => updateFilter({ targetId: e.target.value })}
@@ -172,6 +192,7 @@ export default function AdminAuditLogsPage() {
         <div className="flex flex-col gap-1">
           <label className="text-xs font-medium text-slate-500">期間（から）</label>
           <input
+            aria-label="期間（から）"
             type="date"
             value={from}
             onChange={(e) => updateFilter({ from: e.target.value })}
@@ -181,6 +202,7 @@ export default function AdminAuditLogsPage() {
         <div className="flex flex-col gap-1">
           <label className="text-xs font-medium text-slate-500">期間（まで）</label>
           <input
+            aria-label="期間（まで）"
             type="date"
             value={to}
             onChange={(e) => updateFilter({ to: e.target.value })}
@@ -191,7 +213,7 @@ export default function AdminAuditLogsPage() {
         {(actorRole || action || targetType || targetId || from || to) && (
           <button
             onClick={() => router.push("/admin/audit-logs")}
-            className="text-sm text-slate-500 hover:text-slate-700 px-2 py-1.5"
+            className="min-h-11 text-sm text-slate-500 hover:text-slate-700 px-2 py-1.5"
           >
             条件クリア
           </button>
@@ -201,10 +223,11 @@ export default function AdminAuditLogsPage() {
       {error && (
         <div className="mb-4 bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-700">
           {error}
+          <button type="button" className="ml-2 min-h-11 underline" onClick={() => setRetry(n => n + 1)}>再読み込み</button>
         </div>
       )}
 
-      <div className="bg-white rounded-xl border border-slate-200">
+      <div className="bg-white rounded-xl border border-slate-200" hidden={!!error}>
         {loading ? (
           <div className="py-16 text-center text-slate-400 text-sm">読み込み中...</div>
         ) : items.length === 0 ? (
@@ -231,7 +254,7 @@ export default function AdminAuditLogsPage() {
                   {item.targetId && (
                     <button
                       onClick={() => updateFilter({ targetId: item.targetId ?? "" })}
-                      className="ml-1 text-blue-600 hover:underline font-mono text-xs"
+                      className="ml-1 min-h-11 text-blue-600 hover:underline font-mono text-xs"
                       title="この対象IDで絞り込む"
                     >
                       #{item.targetId.slice(0, 8)}
@@ -247,12 +270,12 @@ export default function AdminAuditLogsPage() {
         )}
       </div>
 
-      {(page > 1 || hasMore) && (
+      {!error && !loading && (page > 1 || hasMore) && (
         <div className="mt-4 flex justify-center gap-3">
           <button
             onClick={() => updateFilter({ page: String(page - 1) })}
             disabled={page <= 1}
-            className="text-sm px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40"
+            className="min-h-11 text-sm px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40"
           >
             ← 前へ
           </button>
@@ -260,7 +283,7 @@ export default function AdminAuditLogsPage() {
           <button
             onClick={() => updateFilter({ page: String(page + 1) })}
             disabled={!hasMore}
-            className="text-sm px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40"
+            className="min-h-11 text-sm px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40"
           >
             次へ →
           </button>

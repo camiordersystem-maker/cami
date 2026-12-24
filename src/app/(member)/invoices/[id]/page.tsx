@@ -69,12 +69,12 @@ export default function MemberInvoiceDetailPage() {
   if (error) return <div className="text-center py-20 text-red-500">{error}</div>;
   if (!invoice) return <div className="text-center py-20 text-slate-400">請求書が見つかりません</div>;
 
-  const registrationNo = settings?.invoiceRegistrationNo || "T0000000000000";
+  const registrationNo = settings?.invoiceRegistrationNo || "未設定";
 
   return (
     <div>
       <div className="mb-6 flex items-center justify-end no-print">
-        <button onClick={() => window.print()} className="text-sm text-slate-600 border border-slate-300 bg-white hover:bg-slate-50 px-3 py-1.5 rounded-lg transition-colors">
+        <button onClick={() => window.print()} className="min-h-11 text-sm text-slate-600 border border-slate-300 bg-white hover:bg-slate-50 px-3 py-1.5 rounded-lg transition-colors">
           印刷 / PDF保存
         </button>
       </div>

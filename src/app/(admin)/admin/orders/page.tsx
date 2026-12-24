@@ -54,6 +54,8 @@ export default async function AdminOrdersPage({
     sort === "total_asc" ? asc(schema.orders.total) :
     desc(schema.orders.createdAt);
 
+  const overdueBefore = new Date();
+  overdueBefore.setHours(overdueBefore.getHours()-48);
   let allOrders: { id: string; orderNo: string; status: string; total: number; createdAt: Date; trackingNumber: string | null; companyName: string | null }[] = [];
 
   try {
@@ -72,7 +74,14 @@ export default async function AdminOrdersPage({
       .where(conditions.length ? and(...conditions) : undefined)
       .orderBy(orderBy);
   } catch (e) {
-    console.error("admin orders list error:", e);
+    const ref = crypto.randomUUID();
+    console.error("admin orders list error", ref, e instanceof Error ? e.name : "unknown");
+    return <section role="alert" className="space-y-4">
+      <h1 className="text-xl font-bold">注文一覧を取得できませんでした</h1>
+      <p>注文の有無は未確認です。出荷前に再読み込みしてください。</p>
+      <p className="break-all text-sm">問い合わせ番号：{ref}</p>
+      <Link href="/admin/orders" className="inline-flex min-h-11 items-center text-blue-700 underline">全注文を再取得</Link>
+    </section>;
   }
 
   const orders = company
@@ -104,7 +113,7 @@ export default async function AdminOrdersPage({
         </div>
         <a
           href="/api/admin/export/orders"
-          className="text-sm text-slate-600 border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2 rounded-lg transition-colors"
+          className="inline-flex min-h-11 items-center text-sm text-slate-600 border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2 rounded-lg transition-colors"
         >
           CSV出力
         </a>
@@ -116,7 +125,7 @@ export default async function AdminOrdersPage({
           <Link
             key={tab.key}
             href={`/admin/orders?status=${tab.key}&period=${period}&sort=${sort}${company ? `&company=${encodeURIComponent(company)}` : ""}`}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+            className={`flex min-h-11 items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
               statusFilter === tab.key
                 ? tab.key === "cancel_requested"
                   ? "bg-red-700 text-white"
@@ -164,6 +173,8 @@ export default async function AdminOrdersPage({
                 <div key={order.id} className="grid grid-cols-2 md:grid-cols-6 items-center px-6 py-4 gap-2">
                   <div className="col-span-2">
                     <div className="font-medium text-sm text-slate-900">{order.orderNo}</div>
+                    {["confirmed","pending"].includes(order.status) && new Date(order.createdAt)<=overdueBefore &&
+                      <strong className="text-xs text-red-700">未発送：注文から48時間以上</strong>}
                     <div className="text-xs text-slate-500 mt-0.5">{order.companyName}</div>
                   </div>
                   <div className="text-xs text-slate-500 hidden md:block">{formatDate(order.createdAt)}</div>
@@ -178,7 +189,7 @@ export default async function AdminOrdersPage({
                   <div className="text-right">
                     <Link
                       href={`/admin/orders/${order.id}`}
-                      className="text-sm text-blue-600 hover:underline font-medium"
+                      className="inline-flex min-h-11 items-center rounded-md px-2 -mx-2 text-sm text-blue-600 hover:underline font-medium"
                     >
                       詳細 →
                     </Link>

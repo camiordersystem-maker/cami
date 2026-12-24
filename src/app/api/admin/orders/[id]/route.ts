@@ -1,17 +1,22 @@
+import { shippingHistory } from "@/lib/orders/shipping-state";
+import { stopped } from "@/lib/orders/shipping";
 import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import * as schema from "@/lib/db/schema";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { changeInventory } from "@/lib/inventory";
 import { z } from "zod";
 import { requireEditor } from "@/lib/admin-auth";
 import { canTransitionOrder, requiresCancelReason, requiresTrackingNumber } from "@/lib/order-status";
 import { conflict, internalError, notFound, ok, unauthorized, validationError } from "@/lib/api-response";
-import { isPostgresRuntime } from "@/lib/env";
+import { withMemberLock, assertCancellable, billedMessage } from "@/lib/orders/serialize";
 
 const updateSchema = z.object({
   status: z.enum(["pending", "confirmed", "shipped", "delivered", "cancelled"]).optional(),
-  trackingNumber: z.string().optional(),
+  trackingNumber: z.string().trim().min(1).max(100).regex(/^[^\r\n]+$/).optional(),
+  shippingVersion: z.number().int().nonnegative().optional(),
+  trackingReason: z.string().trim().min(1).max(200).optional(),
   cancelReason: z.string().max(500).optional(),
   paymentStatus: z.enum(["unpaid", "paid", "overdue"]).optional(),
 });
@@ -82,24 +87,35 @@ export async function PATCH(
   const authErr = requireEditor(session);
   if (authErr) return authErr;
 
-  const parsed = updateSchema.safeParse(await req.json());
+  const parsed = updateSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
-    return validationError();
+    return validationError("追跡番号や入力内容を確認してください");
   }
 
   const { id } = await params;
   const [order] = await db
-    .select({ id: schema.orders.id, status: schema.orders.status, paymentStatus: schema.orders.paymentStatus, memberId: schema.orders.memberId, orderNo: schema.orders.orderNo })
+    .select({ id: schema.orders.id, status: schema.orders.status, trackingNumber: schema.orders.trackingNumber, paymentStatus: schema.orders.paymentStatus, memberId: schema.orders.memberId, orderNo: schema.orders.orderNo })
     .from(schema.orders)
     .where(eq(schema.orders.id, id));
   if (!order) return notFound();
 
   try {
-    const run = isPostgresRuntime()
-      ? <T>(fn: (tx: typeof db) => Promise<T>) => db.transaction(fn)
-      : <T>(fn: (tx: typeof db) => Promise<T>) => fn(db);
-
-    await run(async (tx) => {
+    await withMemberLock(order.memberId, async (tx) => {
+      const [latest] = await tx.select({ tracking: schema.orders.trackingNumber, payment: schema.orders.paymentStatus,
+        status: schema.orders.status }).from(schema.orders).where(eq(schema.orders.id, id));
+      if (!latest || latest.status !== order.status || latest.tracking !== order.trackingNumber ||
+          latest.payment !== order.paymentStatus) throw new Error("ORDER_UPDATE_CONFLICT");
+      if (parsed.data.status === "shipped" || parsed.data.status === "delivered" || parsed.data.trackingNumber !== undefined) {
+        const { current } = await shippingHistory(tx, id);
+        if (current.version !== (parsed.data.shippingVersion ?? 0)) throw new Error("ORDER_UPDATE_CONFLICT");
+        if (stopped(current)) throw new Error("SHIPPING_STOP");
+      }
+      if (order.status === "cancelled" && parsed.data.paymentStatus === "paid") throw new Error("BILLED");
+      if (parsed.data.status === "cancelled" && order.status !== "cancelled") await assertCancellable(tx, order.id);
+      if (parsed.data.status === "cancelled" && parsed.data.paymentStatus === "paid") throw new Error("BILLED");
+      if (parsed.data.trackingNumber !== undefined && order.trackingNumber &&
+          parsed.data.trackingNumber !== order.trackingNumber && !parsed.data.trackingReason) throw new Error("REASON");
+      if (parsed.data.status === "delivered" && !order.trackingNumber && !parsed.data.trackingNumber) throw new Error("TRACKING_REQUIRED");
       const updates: Partial<typeof schema.orders.$inferInsert> = {
         updatedAt: new Date(),
       };
@@ -132,26 +148,14 @@ export async function PATCH(
             .where(eq(schema.orderItems.orderId, id));
 
           for (const item of items) {
-            const [currentInventory] = await tx
-              .select({ availableBoxes: schema.inventory.availableBoxes })
-              .from(schema.inventory)
-              .where(eq(schema.inventory.productId, item.productId));
-            if (!currentInventory) throw new Error("INVENTORY_NOT_FOUND");
-            await tx
-              .update(schema.inventory)
-              .set({
-                availableBoxes: sql`${schema.inventory.availableBoxes} + ${item.boxes}`,
-                updatedAt: new Date(),
-                updatedBy: session!.user.id,
-              })
-              .where(eq(schema.inventory.productId, item.productId));
+            const stock = await changeInventory(tx, item.productId, item.boxes, session!.user.id);
             await tx.insert(schema.inventoryMovements).values({
               productId: item.productId,
               orderId: id,
               movementType: "cancellation_return",
               quantityDelta: item.boxes,
-              quantityBefore: currentInventory.availableBoxes,
-              quantityAfter: currentInventory.availableBoxes + item.boxes,
+              quantityBefore: stock.before,
+              quantityAfter: stock.after,
               reason: parsed.data.cancelReason ?? "キャンセル",
               actorId: session!.user.id,
               actorRole: "admin",
@@ -219,15 +223,18 @@ export async function PATCH(
         action: "update_order",
         targetType: "order",
         targetId: id,
-        beforeValue: JSON.stringify({ status: order.status, paymentStatus: order.paymentStatus }),
+        beforeValue: JSON.stringify({ status: order.status, trackingNumber: order.trackingNumber, paymentStatus: order.paymentStatus }),
         afterValue: JSON.stringify(parsed.data),
       });
     });
 
     return ok({ id });
   } catch (e) {
+    if (e instanceof Error && e.message === "BILLED") return conflict(billedMessage);
     console.error("admin order PATCH error:", e);
     if (e instanceof Error) {
+      if (e.message === "SHIPPING_STOP") return conflict("保留・住所変更・配送トラブルを解決してから処理してください");
+      if (e.message === "REASON") return validationError("追跡番号の訂正理由を入力してください");
       if (e.message === "INVALID_TRANSITION") return conflict(`${order.status} → ${parsed.data.status} への変更はできません`);
       if (e.message === "TRACKING_REQUIRED") return validationError("発送時は追跡番号が必要です");
       if (e.message === "CANCEL_REASON_REQUIRED") return validationError("キャンセル理由が必要です");
