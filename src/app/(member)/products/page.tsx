@@ -272,7 +272,8 @@ export default function ProductsPage() {
           <button
             onClick={() => setStep("catalog")}
             disabled={ordering}
-            className="text-slate-500 hover:text-slate-700 text-sm"
+            type="button"
+            className="inline-flex min-h-11 items-center text-slate-700 hover:text-slate-900 text-sm focus-visible:outline-2 focus-visible:outline-blue-600"
           >
             ← 商品選択に戻る
           </button>
