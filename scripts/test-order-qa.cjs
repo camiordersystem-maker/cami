@@ -18,8 +18,10 @@ const db = drizzle(pool);
 process.env.DATABASE_URL = "postgresql://localhost/mock";
 require("tsx/cjs");
 const original = Module._load;
+let authorize;
 let sends = 0;
 Module._load = function(name,...args) {
+  if(name==="next-auth") return config=>{authorize=config.providers[0].options.authorize;return {}};
   if(name === "@/auth") return {auth:async()=>({user:context.getStore()})};
   if(name === "@/lib/db") return {db};
   if(name === "@/lib/orders/post-commit-notifications") return {sendOrderPostCommitNotifications:async()=>{sends++}};
@@ -39,6 +41,28 @@ async function main(){
     SELECT id,id,'demo','demo','0000000','demo','original','000' FROM members;
     INSERT INTO products(id,name) VALUES ('p','demo');
     INSERT INTO inventory(id,product_id,available_boxes) VALUES ('i','p',3);`);
+  await query(fs.readFileSync("scripts/qa-staging-ops.sql","utf8"));
+  process.env.APP_ENV="staging";
+  process.env.CAMI_STAGING_OPS="true";
+  const {proxy}=require("../src/proxy.ts");
+  process.env.CAMI_WRITE_FREEZE="true";
+  for(const method of ["PATCH","POST","PUT","DELETE"]) assert.equal(proxy({method}).status,503);
+  await query("update cami_freeze set frozen=true");
+  await assert.rejects(query("update inventory set available_boxes=0"),/CAMI_FROZEN/);
+  await assert.rejects(query("delete from orders"),/CAMI_FROZEN/);
+  await query("update cami_freeze set frozen=false");
+  delete process.env.CAMI_WRITE_FREEZE;
+  require("../src/auth.ts");
+  for(const role of ["admin","member"]){
+    const email=role==="admin"?"hq@example.invalid":"1@example.invalid";
+    const password=crypto.randomUUID();
+    const hash=await require("bcryptjs").hash(password,12);
+    if(role==="admin") await query("insert into admins(id,email,name,password,role) values ('hq',$1,'qa',$2,'editor')",[email,hash]);
+    else await query("update members set password=$1 where id='1'",[hash]);
+    assert.equal((await authorize({email,password})).role,role);
+    assert.equal(await authorize({email,password:crypto.randomUUID()}),null);
+  }
+  console.log("PASS: staging freeze and two disposable credentials");
   const api = (path)=>require("../src/app/api/"+path+"/route.ts");
   const call = (id,fn,data,target)=>context.run(id ? {role:"member",id} : {role:"admin",adminRole:"editor",id:"hq"},
     ()=>fn({json:async()=>data},{params:Promise.resolve({id:target})}));
@@ -168,6 +192,29 @@ async function main(){
   const [remaining]=await query("select available_boxes from inventory");
   const [final]=await query("select status from orders where id=$1",[placed[0].id]);
   assert.equal(remaining.available_boxes,final.status==="cancelled"?2:1);
+  const ops=require("../src/lib/orders/staging-ops.ts");
+  const input={orderId:placed[0].id,createdAt:new Date()};
+  await Promise.all([ops.enqueue(db,input),ops.enqueue(db,input)]);
+  let attempts=0;
+  const simulate=async()=>++attempts===1?{status:"failed",category:"network"}:{status:"sent"};
+  process.env.LINE_ORDER_NOTIFICATIONS_ENABLED="true";
+  await Promise.all([ops.drain(db,simulate),ops.drain(db,simulate)]);
+  assert.equal(attempts,1);
+  await query("update line_pending set due=now()");
+  await ops.drain(db,simulate);
+  await ops.drain(db,simulate);
+  process.env.LINE_ORDER_NOTIFICATIONS_ENABLED="false";
+  assert.equal(attempts,2);
+  assert.equal((await query("select status from line_pending"))[0].status,"sent");
+  const count=await query("select count(*)::int n from shipping_snapshots");
+  assert(count[0].n>0);
+  assert.equal(count[0].n,(await query("select count(*)::int n from audit_logs where action='shipping_event'"))[0].n);
+  console.log("PASS: retry, concurrent claim, independent shipment records");
+  const started=Date.now();
+  await query("create temporary table qa_history as select i%10000 as order_id,i as seq,now()-i*interval '1 hour' as at from generate_series(1,100000) i");
+  await query("create index on qa_history(order_id,seq desc)");
+  for(let i=0;i<100;i++) assert.equal((await query("select distinct on(order_id) order_id,seq from qa_history where order_id>=$1 order by order_id,seq desc limit 100",[100*i])).length,100);
+  console.log("PASS: synthetic history 100000 rows 100 pages ms",Date.now()-started);
   console.log("PASS: ten members, stock, retries, shipping, address isolation, invoicing and cancellation race");
 }
 async function verifyRestore(){
@@ -177,7 +224,7 @@ async function verifyRestore(){
   await root.query("CREATE DATABASE "+dest);
   try {
     run("pg_restore",["--exit-on-error","-d",dest],dump);
-    for(const table of ["orders","order_items","inventory","inventory_movements","monthly_invoices","invoice_orders","audit_logs","shipping_addresses"]){
+    for(const table of ["orders","order_items","inventory","inventory_movements","monthly_invoices","invoice_orders","audit_logs","shipping_addresses","cami_freeze","line_pending","shipping_snapshots"]){
       const read=name=>run("psql",["-XAt",name,"-c","select row_to_json(t)::text from "+table+" t order by 1"]);
       assert(read(database).equals(read(dest)),table);
       console.log("PASS: restore "+table);

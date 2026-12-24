@@ -1,3 +1,5 @@
+import {snapshotsEnabled, rows as snapshots} from "./staging-ops";
+import {sql} from "drizzle-orm";
 import { and, eq } from "drizzle-orm";
 import type { DB } from "@/lib/db";
 import { auditLogs } from "@/lib/db/schema";
@@ -7,6 +9,7 @@ import { carriers, issues, labels, type Shipping } from "./shipping";
 export type ShippingEvent = { state: Shipping; action: keyof typeof labels; note?: string; date: string };
 export async function shippingHistory(tx: DB, id: string) {
   // Append-only snapshots. The member lock serializes version assignment, not timestamps.
+  if(snapshotsEnabled()) return decodeShippingHistory(await snapshots<{value:unknown}>(tx,sql`select payload as value from shipping_snapshots where order_id=${id}`));
   const rows = await tx.select({ value: auditLogs.afterValue }).from(auditLogs)
     .where(and(eq(auditLogs.targetType,"order"), eq(auditLogs.targetId,id), eq(auditLogs.action,"shipping_event")));
   return decodeShippingHistory(rows);

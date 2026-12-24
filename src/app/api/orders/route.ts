@@ -1,3 +1,4 @@
+import {queueEnabled,enqueue,drain} from "@/lib/orders/staging-ops";
 import { ordersPaused, pauseKey } from "@/lib/order-maintenance";
 import { NextRequest } from "next/server";
 import { auth } from "@/auth";
@@ -296,6 +297,17 @@ export async function POST(req: NextRequest) {
         afterValue: JSON.stringify({ orderNo, total }),
       });
 
+      if(queueEnabled()) await enqueue(tx,{
+          orderId: created.id,
+          orderNo: created.orderNo,
+          memberCompanyName: member.companyName,
+          items: orderItemValues.map((item) => ({
+            productName: item.productName,
+            boxes: item.boxes,
+          })),
+          total: created.total,
+          createdAt: created.createdAt,
+        });
       return { ...created, isDuplicate: false as const };
     });
 
@@ -319,7 +331,8 @@ export async function POST(req: NextRequest) {
           total: order.total,
           createdAt: order.createdAt,
         },
-      });
+      }, queueEnabled()?{notifyLine:async()=>({status:"skipped" as const,reason:"disabled" as const})}:{});
+      if(queueEnabled()) await drain(db).catch(()=>console.error("queue_drain_failed"));
     }
 
     return ok({ orderId: order.id, orderNo: order.orderNo }, "注文を作成しました", { status: 201 });

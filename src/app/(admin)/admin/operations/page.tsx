@@ -1,3 +1,5 @@
+import {snapshotsEnabled,rows as snapshots} from "@/lib/orders/staging-ops";
+import {sql} from "drizzle-orm";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { and, desc, eq, gt, gte, inArray, lt, lte, ne, sum } from "drizzle-orm";
@@ -22,7 +24,11 @@ async function shippingIncidents() {
     const ids = db.select({id:orders.id}).from(orders).innerJoin(auditLogs,eq(orders.id,auditLogs.targetId))
       .where(and(filter,ne(orders.status,"cancelled"),cursor === undefined ? undefined : gt(orders.id,cursor)))
       .groupBy(orders.id).orderBy(orders.id).limit(size);
-    const rows = await db.select({id:orders.id,label:orders.orderNo,value:auditLogs.afterValue})
+    const rows = snapshotsEnabled()?await snapshots<{id:string;label:string;value:unknown}>(db,sql`
+      with batch as (select o.id,o.order_no from orders o where o.status<>'cancelled' and o.id>${cursor??""}
+        and exists(select 1 from shipping_snapshots s where s.order_id=o.id) order by o.id limit 100)
+      select b.id,b.order_no as label,s.payload as value from batch b join shipping_snapshots s on s.order_id=b.id order by b.id`)
+      : await db.select({id:orders.id,label:orders.orderNo,value:auditLogs.afterValue})
       .from(auditLogs).innerJoin(orders,eq(orders.id,auditLogs.targetId))
       .where(and(filter,inArray(orders.id,ids))).orderBy(orders.id);
     const groups = new Map<string, typeof rows>();

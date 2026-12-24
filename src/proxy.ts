@@ -82,6 +82,9 @@ function withSecurityHeaders(response: NextResponse) {
 }
 
 export function proxy(request: NextRequest) {
+  if(process.env.APP_ENV==="staging" && process.env.CAMI_WRITE_FREEZE==="true" && !SAFE_METHODS.has(request.method)){
+    return NextResponse.json({error:"メンテナンス中です。更新を一時停止しています。"}, {status:503,headers:{"Retry-After":"300","Cache-Control":"no-store"}});
+  }
   const { pathname } = request.nextUrl
 
   if (shouldBlockCrossSiteMutation(request)) {

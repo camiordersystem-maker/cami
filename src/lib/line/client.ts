@@ -62,7 +62,7 @@ export async function pushTextMessage(
         signal: controller.signal,
       });
 
-      if (response.ok) {
+      if (response.ok || (response.status === 409 && response.headers.get("x-line-accepted-request-id"))) {
         return { status: "sent", httpStatus: response.status, retryKey: params.retryKey };
       }
 
